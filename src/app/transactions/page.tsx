@@ -25,8 +25,8 @@ const channelLabels: Record<string, string> = {
   USSD: "USSD", WALLET: "Kassa Wallet",
 };
 /** Keep the true customer identity separate from the list's fallback label. */
-function customerDisplay(customer: string, channel: string): string {
-  const name = customer.trim();
+function customerDisplay(customer: string | null | undefined, channel: string): string {
+  const name = customer?.trim() ?? "";
   if (name && !/^(walk-in customer|customer details unavailable)$/i.test(name)) return name;
   return channel === "Transfer" ? "Bank transfer"
     : channel === "Not set" ? "Customer details unavailable" : channel;
@@ -36,7 +36,7 @@ function toTransactionRow(sale: SavedSale): TransactionRow {
   const status = payment?.status === "FAILED" ? "Failed" : saleStatusLabel(sale.status);
   const channel = channelLabels[payment?.channel ?? ""] ?? "Not set";
   return {
-    id: sale.id, reference: sale.reference, customer: sale.customer,
+    id: sale.id, reference: sale.reference, customer: sale.customer ?? "",
     customerDisplay: customerDisplay(sale.customer, channel),
     cashier: sale.cashier, channel,
     items: sale.items.length + (sale.items.length === 1 ? " item" : " items"),
