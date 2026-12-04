@@ -1,0 +1,17 @@
+node_modules
+dist
+src/generated
+.git
+.vscode
+
+.env
+.env.*
+!.env.example
+
+*.tsbuildinfo
+*.log
+coverage
+
+*.pem
+*.key
+*.p12

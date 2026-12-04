@@ -2,9 +2,9 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExpenseDto } from './dto/expenses.dto';
 import {
-  downloadPrivateExpenseReceipt, hasCloudinaryReceiptStorage,
+  downloadPrivateExpenseReceipt,
   uploadPrivateExpenseReceipt,
-} from './cloudinary-receipts';
+} from './gcs-receipts';
 
 type ReceiptUpload = {
   originalname: string;
@@ -155,60 +155,112 @@ export class ExpensesService {
     return row;
   }
 
-  async attachReceipt(userId: string, businessId: string, expenseId: string, file?: ReceiptUpload) {
+  async attachReceipt(
+    userId: string,
+    businessId: string,
+    expenseId: string,
+    file?: ReceiptUpload,
+  ) {
     await this.owned(userId, businessId, expenseId);
-    if (!file?.buffer?.length || file.size > 2 * 1024 * 1024) {
-      throw new BadRequestException('Select a receipt file up to 2 MB');
+
+    const maxSize = 2 * 1024 * 1024;
+
+    if (
+      !file?.buffer?.length ||
+      file.size > maxSize ||
+      file.buffer.length > maxSize
+    ) {
+      throw new BadRequestException(
+        'Select a receipt file up to 2 MB',
+      );
     }
+
     const bytes = file.buffer;
-    const mime = bytes.subarray(0, 5).toString() === '%PDF-' ? 'application/pdf' :
-      bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ? 'image/png' :
-      bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'image/jpeg' :
-      bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' &&
-        bytes.toString('ascii', 8, 12) === 'WEBP' ? 'image/webp' : null;
-    if (!mime) throw new BadRequestException('Receipt must be a PDF, PNG, JPEG or WebP file');
-    const name = (file.originalname || 'receipt').replace(/[^\w. -]/g, '_').slice(0, 150);
-    if (hasCloudinaryReceiptStorage()) {
-      // Upload first. Never discard a legacy receipt until Cloudinary confirms
-      // the new authenticated asset and Prisma commits its immutable asset ID.
-      const assetId = await uploadPrivateExpenseReceipt(bytes, mime);
-      await this.prisma.expense.update({
-        where: { id: expenseId },
-        data: {
-          receiptName: name, receiptMime: mime,
-          receiptCloudinaryAssetId: assetId, receiptData: null,
-        },
-      });
-    } else {
-      // Backwards-compatible while Cloudinary has not been configured on Render.
-      await this.prisma.expense.update({
-        where: { id: expenseId },
-        data: {
-          receiptName: name, receiptMime: mime,
-          receiptData: new Uint8Array(bytes), receiptCloudinaryAssetId: null,
-        },
-      });
+
+    const mime =
+      bytes.subarray(0, 5).toString() === '%PDF-'
+        ? 'application/pdf'
+        :  bytes.length > 8 &&
+           bytes.subarray(0, 8).equals(
+              Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+            )
+          ? 'image/png'
+          : bytes.length > 3 &&
+              bytes[0] === 255 &&
+              bytes[1] === 216 &&
+              bytes[2] === 255
+            ? 'image/jpeg'
+            : bytes.length > 12 &&
+                bytes.toString('ascii', 0, 4) === 'RIFF' &&
+                bytes.toString('ascii', 8, 12) === 'WEBP'
+              ? 'image/webp'
+              : null;
+
+    if (!mime) {
+      throw new BadRequestException(
+        'Receipt must be a PDF, PNG, JPEG or WebP file',
+      );
     }
-    return { saved: true, receiptName: name };
+
+    const name = (file.originalname || 'receipt')
+      .replace(/[^\w. -]/g, '_')
+      .slice(0, 150);
+
+    const objectName = await uploadPrivateExpenseReceipt(
+      businessId,
+      expenseId,
+      bytes,
+      mime,
+    );
+
+    await this.prisma.expense.update({
+      where: { id: expenseId },
+      data: {
+        receiptName: name,
+        receiptMime: mime,
+        receiptGcsObjectName: objectName,
+        receiptData: null,
+        receiptCloudinaryAssetId: null,
+      },
+    });
+
+    return {
+      saved: true,
+      receiptName: name,
+    };
   }
 
-  async receipt(userId: string, businessId: string, expenseId: string) {
-    const row = await this.owned(userId, businessId, expenseId);
-    if (!row.receiptName || !row.receiptMime) {
-      throw new NotFoundException('No receipt is attached to this expense');
+  async receipt(
+    userId: string,
+    businessId: string,
+    expenseId: string,
+  ) {
+    const row = await this.owned(
+      userId,
+      businessId,
+      expenseId,
+    );
+
+    if (
+      !row.receiptName ||
+      !row.receiptMime ||
+      !row.receiptGcsObjectName
+    ) {
+      throw new NotFoundException(
+        'No receipt is attached to this expense',
+      );
     }
-    if (row.receiptCloudinaryAssetId) {
-      return {
-        name: row.receiptName, mime: row.receiptMime,
-        bytes: await downloadPrivateExpenseReceipt(row.receiptCloudinaryAssetId),
-      };
-    }
-    if (!row.receiptData) {
-      throw new NotFoundException('No receipt is attached to this expense');
-    }
+
+    const bytes = await downloadPrivateExpenseReceipt(
+      businessId,
+      expenseId,
+      row.receiptGcsObjectName,
+    );
+
     return {
-      name: row.receiptName, mime: row.receiptMime,
-      bytes: Buffer.from(row.receiptData),
+      name: row.receiptName,
+      mime: row.receiptMime,
+      bytes,
     };
   }
 }

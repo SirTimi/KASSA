@@ -5,6 +5,8 @@ import type { NextConfig } from "next";
 const httpsDevHost = process.env.KASSA_HTTPS_DEV_HOST?.trim();
 
 const nextConfig: NextConfig = {
+  output: "standalone",
+
   allowedDevOrigins: [
     "10.11.44.8",
     ...(httpsDevHost ? [httpsDevHost] : []),
