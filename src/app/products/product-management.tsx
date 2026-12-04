@@ -1,0 +1,95 @@
+"use client";
+
+import { useState } from "react";
+import { mutateInventoryProduct, type InventoryContext, type InventoryProduct } from "@/lib/inventory-client";
+
+type Props = {
+  product: InventoryProduct;
+  context: InventoryContext;
+  categories: { id: string; name: string; status: string }[];
+  onClose: () => void;
+  onSaved: () => void;
+};
+
+const fieldClass = "w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm";
+const actionClass = "rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50";
+const secondaryClass = "rounded-lg border border-gray-200 px-4 py-2.5 text-sm text-gray-700 disabled:opacity-50";
+const moneyPattern = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/;
+
+export default function ProductManagement({ product, context, categories, onClose, onSaved }: Props) {
+  const [mode, setMode] = useState<"edit" | "stock">( "edit");
+  const [form, setForm] = useState({
+    name: product.name, sku: product.sku, barcode: product.barcode ?? "",
+    categoryId: product.categoryId ?? "", brand: product.brand ?? "", unit: product.unit ?? "",
+    description: product.description ?? "", sellingPrice: product.price,
+    costPrice: product.costPrice ?? "", lowStockThreshold: String(product.lowStockThreshold),
+  });
+  const [quantity, setQuantity] = useState(String(product.stock));
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(action: "edit" | "archive" | "adjust-stock", data: Record<string, unknown>) {
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      await mutateInventoryProduct(context, product.id, action, data);
+      onSaved();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save product."); }
+    finally { setBusy(false); }
+  }
+  function saveDetails() {
+    if (!form.name.trim() || !form.sku.trim() || !form.categoryId) return setError("Name, SKU and category are required.");
+    if (!moneyPattern.test(form.sellingPrice.trim()) || (form.costPrice.trim() && !moneyPattern.test(form.costPrice.trim()))) return setError("Enter valid prices with up to two decimal places.");
+    if (!/^\d+$/.test(form.lowStockThreshold) || Number(form.lowStockThreshold) > 100000000) return setError("Enter a valid whole low-stock threshold.");
+    void save("edit", { ...form, sellingPrice: form.sellingPrice.trim(), costPrice: form.costPrice.trim() || null, lowStockThreshold: Number(form.lowStockThreshold) });
+  }
+  function correctStock() {
+    if (!/^\d+$/.test(quantity) || Number(quantity) > 100000000 || !reason.trim()) return setError("Enter a valid whole stock count and a reason.");
+    void save("adjust-stock", { expectedStock: product.stock, correctedStock: Number(quantity), reason: reason.trim() });
+  }
+  const fields = [
+    ["name", "Product name", 200], ["sku", "SKU", 100], ["barcode", "Barcode", 100],
+    ["brand", "Brand", 120], ["unit", "Unit", 50], ["description", "Description", 1000],
+    ["sellingPrice", "Selling price (₦)", 15], ["costPrice", "Cost price (₦)", 15],
+    ["lowStockThreshold", "Low-stock threshold", 9],
+  ] as const;
+  return <div role="dialog" aria-modal="true" aria-label="Manage product" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
+      <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-gray-900">{product.archivedAt ? "Restore product" : "Manage product"}</h2><button type="button" disabled={busy} onClick={onClose} className={secondaryClass}>Close</button></div>
+      <p className="mt-1 text-sm text-gray-500">{product.name} · {context.branchName}</p>
+      {product.archivedAt ? <div className="mt-5 space-y-3">
+        <p className="text-sm text-gray-600">Restore this product to the business catalogue? Its previous stock and sale history will remain unchanged.</p>
+        <button type="button" disabled={busy} className={actionClass} onClick={() => void save("archive", { archived: false })}>Restore product</button>
+      </div> : <>
+        <div className="my-4 flex flex-wrap gap-2">
+          <button type="button" disabled={busy} className={mode === "edit" ? actionClass : secondaryClass} onClick={() => { setMode("edit"); setError(""); }}>Edit details</button>
+          <button type="button" disabled={busy} className={mode === "stock" ? actionClass : secondaryClass} onClick={() => { setMode("stock"); setError(""); }}>Correct stock</button>
+        </div>
+        {mode === "edit" ? <form onSubmit={e => { e.preventDefault(); saveDetails(); }} className="space-y-3">
+          <p className="text-xs text-gray-500">Product details apply across all branches.</p>
+          {fields.map(([key, label, maxLength]) => <label key={key} className="block text-sm font-medium text-gray-700">{label}
+            <input disabled={busy} className={fieldClass} maxLength={maxLength} value={form[key]} onChange={e => setForm(v => ({ ...v, [key]: e.target.value }))}/>
+          </label>)}
+          <label className="block text-sm font-medium text-gray-700">Category
+            <select disabled={busy} value={form.categoryId} className={fieldClass} onChange={e => setForm(v => ({ ...v, categoryId: e.target.value }))}>
+              <option value="">Select active category</option>
+              {categories.filter(c => c.status === "Active").map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <button disabled={busy} className={actionClass} type="submit">{busy ? "Saving…" : "Save changes"}</button>
+        </form> : <form onSubmit={e => { e.preventDefault(); correctStock(); }} className="space-y-3">
+          <p className="text-sm text-gray-600">Current branch stock: {product.stock}. Enter the actual counted stock, not the difference.</p>
+          <label className="block text-sm font-medium text-gray-700">Corrected stock<input disabled={busy} className={fieldClass} inputMode="numeric" value={quantity} onChange={e => setQuantity(e.target.value)}/></label>
+          <label className="block text-sm font-medium text-gray-700">Reason<textarea disabled={busy} className={fieldClass} maxLength={500} value={reason} onChange={e => setReason(e.target.value)}/></label>
+          <button type="submit" disabled={busy} className={actionClass}>{busy ? "Saving…" : "Confirm stock correction"}</button>
+        </form>}
+        <div className="mt-5 border-t border-gray-200 pt-4">
+          <button type="button" disabled={busy} className="text-sm font-semibold text-red-700 disabled:opacity-50" onClick={() => {
+            if (window.confirm("Archive this product in every branch? Stock and historical sales will be retained.")) void save("archive", { archived: true });
+          }}>Archive product</button>
+        </div>
+      </>}
+      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+    </div>
+  </div>;
+}
