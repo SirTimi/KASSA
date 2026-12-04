@@ -4,6 +4,7 @@ import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-toke
 import { InventoryService } from './inventory.service';
 import {
   CategoryCreateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
+  InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
 
 @ApiTags('Inventory')
@@ -27,7 +28,7 @@ export class InventoryController {
 
   @Get('products')
   @ApiOperation({ summary: 'List a business catalogue with stock in one authorised branch' })
-  products(@Req() req: AuthenticatedRequest, @Query() query: InventoryScopeQueryDto) {
+  products(@Req() req: AuthenticatedRequest, @Query() query: InventoryProductsQueryDto) {
     return this.inventory.listProducts(req.userId, query);
   }
 
@@ -35,6 +36,24 @@ export class InventoryController {
   @ApiOperation({ summary: 'Create a product and opening branch stock movement (Owner only)' })
   createProduct(@Req() req: AuthenticatedRequest, @Body() dto: ProductCreateDto) {
     return this.inventory.createProduct(req.userId, dto);
+  }
+
+  @Patch('products/:productId')
+  @ApiOperation({ summary: 'Edit product catalogue details (Owner only)' })
+  updateProduct(@Req() req: AuthenticatedRequest, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: ProductUpdateDto) {
+    return this.inventory.updateProduct(req.userId, productId, dto);
+  }
+
+  @Patch('products/:productId/archive')
+  @ApiOperation({ summary: 'Archive or restore a product without deleting history (Owner only)' })
+  archiveProduct(@Req() req: AuthenticatedRequest, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: ProductArchiveDto) {
+    return this.inventory.archiveProduct(req.userId, productId, dto);
+  }
+
+  @Post('products/:productId/adjust-stock')
+  @ApiOperation({ summary: 'Correct branch stock with an audited movement (Owner only)' })
+  adjustStock(@Req() req: AuthenticatedRequest, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: StockAdjustmentDto) {
+    return this.inventory.adjustStock(req.userId, productId, dto);
   }
 
   @Patch('products/:productId/barcode')

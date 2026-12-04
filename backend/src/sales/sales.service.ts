@@ -63,7 +63,7 @@ export class SalesService {
   async catalog(userId: string, query: SalesListQueryDto) {
     await this.checkAccess(userId, query.businessId, query.branchId);
     const products = await this.prisma.product.findMany({
-      where: { businessId: query.businessId },
+      where: { businessId: query.businessId, archivedAt: null },
       select: {
         id: true, name: true, sku: true, barcode: true, categoryId: true,
         sellingPrice: true, lowStockThreshold: true,
@@ -108,6 +108,7 @@ export class SalesService {
     const matches = await this.prisma.product.findMany({
       where: {
         businessId: query.businessId,
+        archivedAt: null,
         OR: [
           { barcode: { in: barcodes } },
           { sku: { equals: code, mode: 'insensitive' } },
@@ -197,7 +198,7 @@ export class SalesService {
       if (!customer) throw new BadRequestException('Customer not found in this business');
     }
     const products = await this.prisma.product.findMany({
-      where: { businessId: dto.businessId, id: { in: ids } },
+      where: { businessId: dto.businessId, id: { in: ids }, archivedAt: null },
       select: { id: true, name: true, sellingPrice: true, stock: {
         where: { branchId: dto.branchId }, select: { quantity: true },
       } },
@@ -556,13 +557,13 @@ export class SalesService {
           if (repeated) return repeated;
 
           const products = await tx.product.findMany({
-            where: { businessId: dto.businessId, id: { in: ids } },
+            where: { businessId: dto.businessId, id: { in: ids }, archivedAt: null },
             select: { id: true, name: true, sellingPrice: true },
           });
           if (products.length !== ids.length) {
             throw new ConflictException({
               code: 'OFFLINE_PRODUCT_UNAVAILABLE',
-              message: 'A product was deleted or transferred. This cash sale needs owner review.',
+              message: 'A product is archived or unavailable. This cash sale needs owner review.',
             });
           }
           const productMap = new Map(products.map((p) => [p.id, p]));

@@ -1,6 +1,6 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
-  IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID,
+  IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID,
   Matches, Max, MaxLength, Min,
 } from 'class-validator';
 
@@ -144,4 +144,40 @@ export class AssignProductBarcodeDto extends InventoryScopeQueryDto {
   @IsString()
   @MaxLength(100)
   barcode!: string;
+}
+
+export class InventoryProductsQueryDto extends InventoryScopeQueryDto {
+  @ApiPropertyOptional({ enum: ['active', 'archived', 'all'], default: 'active' })
+  @IsOptional()
+  @IsIn(['active', 'archived', 'all'])
+  status?: 'active' | 'archived' | 'all';
+}
+
+// Stock is changed only through restock or an audited adjustment.
+export class ProductUpdateDto extends OmitType(ProductCreateDto, ['currentStock'] as const) {}
+
+export class ProductArchiveDto extends InventoryScopeQueryDto {
+  @ApiProperty()
+  @IsBoolean()
+  archived!: boolean;
+}
+
+export class StockAdjustmentDto extends InventoryScopeQueryDto {
+  @ApiProperty({ minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @Max(2147483647)
+  expectedStock!: number;
+
+  @ApiProperty({ minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @Max(100000000)
+  correctedStock!: number;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
 }

@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
 import {
   CategoryCreateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
+  InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
 
 function stockStatus(quantity: number, threshold: number) {
@@ -44,6 +45,11 @@ export class InventoryService {
       select: { id: true },
     });
     if (!branch) throw new NotFoundException('Active branch not found in this business');
+  }
+
+  private async requireOwnerBranch(userId: string, businessId: string, branchId: string) {
+    const membership = await requireBusinessPermission(this.prisma, userId, businessId, 'Manage products & inventory', branchId);
+    if (membership.role.name !== 'Owner') throw new ForbiddenException('Only the business owner can perform this action');
   }
 
   async listCategories(userId: string, query: InventoryScopeQueryDto) {
@@ -101,10 +107,10 @@ export class InventoryService {
     }
   }
 
-  async listProducts(userId: string, query: InventoryScopeQueryDto) {
+  async listProducts(userId: string, query: InventoryProductsQueryDto) {
     await this.requireBranch(userId, query.businessId, query.branchId);
     const products = await this.prisma.product.findMany({
-      where: { businessId: query.businessId },
+      where: { businessId: query.businessId, ...(query.status === 'all' ? {} : { archivedAt: query.status === 'archived' ? { not: null } : null }) },
       include: {
         category: { select: { name: true } },
         stock: { where: { branchId: query.branchId }, select: { quantity: true } },
@@ -118,6 +124,10 @@ export class InventoryService {
         name: product.name,
         sku: product.sku,
         barcode: product.barcode,
+        brand: product.brand,
+        unit: product.unit,
+        description: product.description,
+        archivedAt: product.archivedAt,
         categoryId: product.categoryId,
         category: product.category?.name ?? 'Uncategorised',
         price: product.sellingPrice.toString(),
@@ -180,10 +190,98 @@ export class InventoryService {
     }
   }
 
+  async updateProduct(userId: string, productId: string, dto: ProductUpdateDto) {
+    await this.requireOwnerBranch(userId, dto.businessId, dto.branchId);
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, businessId: dto.businessId, archivedAt: null },
+      select: { id: true },
+    });
+    if (!product) throw new NotFoundException('Active product not found in this business');
+    const category = await this.prisma.category.findFirst({
+      where: { id: dto.categoryId, businessId: dto.businessId, isActive: true },
+      select: { id: true },
+    });
+    if (!category) throw new BadRequestException('Choose an active category from this business');
+    if (!dto.name.trim() || !dto.sku.trim()) throw new BadRequestException('Product name and SKU are required');
+    try {
+      const result = await this.prisma.product.updateMany({
+        where: { id: productId, businessId: dto.businessId, archivedAt: null },
+        data: {
+          name: dto.name.trim(), sku: dto.sku.trim(), categoryId: category.id,
+          sellingPrice: dto.sellingPrice, lowStockThreshold: dto.lowStockThreshold,
+          ...(dto.barcode !== undefined ? { barcode: dto.barcode?.trim() || null } : {}),
+          ...(dto.brand !== undefined ? { brand: dto.brand?.trim() || null } : {}),
+          ...(dto.unit !== undefined ? { unit: dto.unit?.trim() || null } : {}),
+          ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
+          ...(dto.costPrice !== undefined ? { costPrice: dto.costPrice } : {}),
+        },
+      });
+      if (result.count !== 1) throw new ConflictException('Product changed or was archived. Refresh and try again.');
+      return { id: productId, message: 'Product updated' };
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') throw new ConflictException('A product with this SKU or barcode already exists in the business');
+      throw error;
+    }
+  }
+
+  async archiveProduct(userId: string, productId: string, dto: ProductArchiveDto) {
+    await this.requireOwnerBranch(userId, dto.businessId, dto.branchId);
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, businessId: dto.businessId },
+      select: { id: true, archivedAt: true },
+    });
+    if (!product) throw new NotFoundException('Product not found in this business');
+    if (Boolean(product.archivedAt) === dto.archived) return { id: productId, archivedAt: product.archivedAt };
+    const archivedAt = dto.archived ? new Date() : null;
+    const changed = await this.prisma.product.updateMany({
+      where: { id: productId, businessId: dto.businessId, archivedAt: product.archivedAt },
+      data: { archivedAt },
+    });
+    if (changed.count !== 1) throw new ConflictException('Product status changed. Refresh and try again.');
+    return { id: productId, archivedAt };
+  }
+
+  async adjustStock(userId: string, productId: string, dto: StockAdjustmentDto) {
+    await this.requireOwnerBranch(userId, dto.businessId, dto.branchId);
+    const reason = dto.reason.trim();
+    if (!reason) throw new BadRequestException('Enter a reason for the stock correction');
+    if (!Number.isSafeInteger(dto.expectedStock) || dto.expectedStock < 0 || !Number.isSafeInteger(dto.correctedStock) || dto.correctedStock < 0 || dto.correctedStock > 100000000) {
+      throw new BadRequestException('Enter a valid whole stock quantity');
+    }
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const product = await tx.product.findFirst({
+          where: { id: productId, businessId: dto.businessId, archivedAt: null },
+          select: { id: true, lowStockThreshold: true },
+        });
+        if (!product) throw new NotFoundException('Active product not found in this business');
+        const key = { productId: product.id, branchId: dto.branchId };
+        const balance = await tx.stockBalance.findUnique({ where: { productId_branchId: key }, select: { quantity: true } });
+        const previous = balance?.quantity ?? 0;
+        if (previous !== dto.expectedStock) throw new ConflictException('Stock changed since you opened this form. Refresh and recount before correcting.');
+        const delta = dto.correctedStock - previous;
+        if (delta !== 0) {
+          if (balance) {
+            const changed = await tx.stockBalance.updateMany({ where: { ...key, quantity: previous }, data: { quantity: dto.correctedStock } });
+            if (changed.count !== 1) throw new ConflictException('Stock changed. Refresh and recount before correcting.');
+          } else {
+            await tx.stockBalance.create({ data: { ...key, quantity: dto.correctedStock } });
+          }
+          await tx.stockMovement.create({ data: { ...key, delta, reason: 'ADJUSTMENT', note: reason, reference: 'USER:' + userId } });
+        }
+        return { id: product.id, previousStock: previous, stock: dto.correctedStock, delta, status: stockStatus(dto.correctedStock, product.lowStockThreshold) };
+      }, { isolationLevel: 'Serializable' });
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'P2034' || code === 'P2002') throw new ConflictException('Stock changed concurrently. Refresh and recount before correcting.');
+      throw error;
+    }
+  }
+
   async assignBarcode(userId: string, productId: string, dto: AssignProductBarcodeDto) {
     await this.requireBranch(userId, dto.businessId, dto.branchId, true);
     const product = await this.prisma.product.findFirst({
-      where: { id: productId, businessId: dto.businessId },
+      where: { id: productId, businessId: dto.businessId, archivedAt: null },
       select: { id: true },
     });
     if (!product) throw new NotFoundException('Product not found in this business');
@@ -205,7 +303,7 @@ export class InventoryService {
   async restock(userId: string, productId: string, dto: RestockDto) {
     await this.requireBranch(userId, dto.businessId, dto.branchId, true);
     const product = await this.prisma.product.findFirst({
-      where: { id: productId, businessId: dto.businessId },
+      where: { id: productId, businessId: dto.businessId, archivedAt: null },
       select: { id: true, name: true, lowStockThreshold: true },
     });
     if (!product) throw new NotFoundException('Product not found in this business');
