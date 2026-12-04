@@ -45,8 +45,8 @@ test('rejects foreign category, foreign product and non-owner mutation', async (
   const { service, calls } = fixture();
   await assert.rejects(service.updateProduct('owner', 'product-1', { ...edit, categoryId: 'foreign' }), { status: 400 });
   await assert.rejects(service.updateProduct('owner', 'foreign', edit), { status: 404 });
-  await assert.rejects(fixture({ role: 'Cashier' }).adjustStock('cashier', 'product-1', correction), { status: 403 });
-  await assert.rejects(fixture({ role: 'Outside' }).archiveProduct('outside', 'product-1', { ...scope, archived: true }), { status: 403 });
+  await assert.rejects(fixture({ role: 'Cashier' }).service.adjustStock('cashier', 'product-1', correction), { status: 403 });
+  await assert.rejects(fixture({ role: 'Outside' }).service.archiveProduct('outside', 'product-1', { ...scope, archived: true }), { status: 403 });
   assert.equal(calls.updates.length, 0);
 });
 
