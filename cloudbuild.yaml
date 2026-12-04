@@ -1,0 +1,88 @@
+substitutions:
+  _REGION: europe-west1
+  _REPOSITORY: kassa-images
+
+steps:
+  # 1. Build frontend
+  - id: build-web
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '--platform', 'linux/amd64', '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-web:$COMMIT_SHA-$BUILD_ID', '.']
+
+  # 2. Build migration image
+  - id: build-migration
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '--platform', 'linux/amd64', '--target', 'migration', '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-migrate:$COMMIT_SHA-$BUILD_ID', './backend']
+
+  # 3. Build backend
+  - id: build-api
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '--platform', 'linux/amd64', '--target', 'runner', '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-api:$COMMIT_SHA-$BUILD_ID', './backend']
+
+  # 4. Push frontend image
+  - id: push-web
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-web:$COMMIT_SHA-$BUILD_ID']
+
+  # 5. Push migration image
+  - id: push-migration
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-migrate:$COMMIT_SHA-$BUILD_ID']
+
+  # 6. Push backend image
+  - id: push-api
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-api:$COMMIT_SHA-$BUILD_ID']
+
+  # 7. Update migration job
+  - id: update-migration-job
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'jobs', 'update', 'kassa-migrate', '--image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-migrate:$COMMIT_SHA-$BUILD_ID', '--region=${_REGION}', '--project=$PROJECT_ID', '--quiet']
+
+  # 8. Apply pending database migrations
+  - id: execute-migrations
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'jobs', 'execute', 'kassa-migrate', '--region=${_REGION}', '--project=$PROJECT_ID', '--wait', '--quiet']
+
+  # 9. Deploy backend
+  - id: deploy-api
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'services', 'update', 'kassa-api', '--image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-api:$COMMIT_SHA-$BUILD_ID', '--region=${_REGION}', '--project=$PROJECT_ID', '--quiet']
+
+  # 10. Verify backend health
+  - id: verify-api
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        API_URL=$$(gcloud run services describe kassa-api --region=${_REGION} --project=$PROJECT_ID --format="value(status.url)")
+        curl --fail --silent --show-error --retry 3 --max-time 30 "$$API_URL/api/v1/health"
+        curl --fail --silent --show-error --retry 3 --max-time 30 "$$API_URL/api/v1/health/database"
+
+  # 11. Deploy frontend
+  - id: deploy-web
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'services', 'update', 'kassa-web', '--image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/kassa-web:$COMMIT_SHA-$BUILD_ID', '--region=${_REGION}', '--project=$PROJECT_ID', '--quiet']
+
+  # 12. Verify frontend
+  - id: verify-web
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        WEB_URL=$$(gcloud run services describe kassa-web --region=${_REGION} --project=$PROJECT_ID --format="value(status.url)")
+        curl --fail --silent --show-error --location --retry 3 --max-time 30 "$$WEB_URL" --output /dev/null
+        echo "KASSA frontend deployment verified."
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+timeout: 3600s

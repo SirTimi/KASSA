@@ -417,25 +417,24 @@ model SupportMessage {
 // Ordinary operating expenses only. Stock purchases/restocking are intentionally separate.
 // Receipt bytes are private; list APIs must never select receiptData.
 model Expense {
-  id            String   @id @default(uuid()) @db.Uuid
-  businessId    String   @db.Uuid
-  branchId      String   @db.Uuid
-  createdById   String   @db.Uuid
-  amount        Decimal  @db.Decimal(14, 2)
-  category      String   @db.VarChar(60)
-  description   String   @db.VarChar(500)
-  spentAt       DateTime @db.Date
-  receiptName   String?  @db.VarChar(150)
-  receiptMime   String?  @db.VarChar(50)
-  // Existing receipts remain in receiptData until individually migrated or replaced.
-  // New receipts use Cloudinary authenticated assets when configured.
-  receiptData   Bytes?   @db.ByteA
-  receiptCloudinaryAssetId String? @db.VarChar(100)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  branch        Branch   @relation(fields: [branchId], references: [id])
-  createdBy     User     @relation("ExpenseAuthor", fields: [createdById], references: [id])
+  id                       String   @id @default(uuid()) @db.Uuid
+  businessId               String   @db.Uuid
+  branchId                 String   @db.Uuid
+  createdById              String   @db.Uuid
+  amount                   Decimal  @db.Decimal(14, 2)
+  category                 String   @db.VarChar(60)
+  description              String   @db.VarChar(500)
+  spentAt                  DateTime @db.Date
+  receiptName              String?  @db.VarChar(150)
+  receiptMime              String?  @db.VarChar(50)
+  receiptGcsObjectName     String?  @db.VarChar(500)
+  receiptData              Bytes?   @db.ByteA
+  receiptCloudinaryAssetId String?  @db.VarChar(100)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+  business                 Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch                   Branch   @relation(fields: [branchId], references: [id])
+  createdBy                User     @relation("ExpenseAuthor", fields: [createdById], references: [id])
 
   @@index([businessId, spentAt])
   @@index([businessId, branchId, spentAt])

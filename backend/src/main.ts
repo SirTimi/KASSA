@@ -24,7 +24,10 @@ async function bootstrap() {
     .build();
 
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swaggerConfig));
-  await app.listen(Number(process.env.PORT ?? 3001));
+  await app.listen(
+    Number(process.env.PORT ?? 3001),
+    '0.0.0.0',
+  );
 }
 
 void bootstrap();
