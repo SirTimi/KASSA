@@ -103,3 +103,30 @@ test('first correction in a branch creates stock and unchanged count creates no 
   assert.equal(unchanged.calls.balanceUpdates.length, 0);
   assert.equal(unchanged.calls.movements.length, 0);
 });
+
+test('profit uses recorded costs rather than current product costs', async () => {
+  const { ReportsService } = require('../src/reports/reports.service');
+  const savedFlag = process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED;
+  process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED = 'false';
+  try {
+    const prisma = {
+      businessMembership: { findUnique: async () => ({ role: { name: 'Owner' }, branchId: scope.branchId }) },
+      branch: { findFirst: async () => ({ id: scope.branchId }) },
+      sale: { findMany: async ({ select }) => {
+        assert.equal(select.items.select.unitCostSnapshot, true);
+        assert.equal(select.items.select.product, undefined);
+        return [{ total: '200.00', items: [{ quantity: 2, unitCostSnapshot: '40.00' }] }];
+      } },
+    };
+    const report = await new ReportsService(prisma).profitToday('owner', scope.businessId, scope.branchId);
+    assert.equal(report.estimatedGrossProfit, '120.00');
+    assert.equal(report.missingCostUnits, 0);
+    prisma.sale.findMany = async () => [{ total: '200.00', items: [{ quantity: 2, unitCostSnapshot: null }] }];
+    const unknown = await new ReportsService(prisma).profitToday('owner', scope.businessId, scope.branchId);
+    assert.equal(unknown.estimatedGrossProfit, null);
+    assert.equal(unknown.missingCostUnits, 2);
+  } finally {
+    if (savedFlag === undefined) delete process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED;
+    else process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED = savedFlag;
+  }
+});

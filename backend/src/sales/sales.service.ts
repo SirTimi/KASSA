@@ -199,7 +199,7 @@ export class SalesService {
     }
     const products = await this.prisma.product.findMany({
       where: { businessId: dto.businessId, id: { in: ids }, archivedAt: null },
-      select: { id: true, name: true, sellingPrice: true, stock: {
+      select: { id: true, name: true, sellingPrice: true, costPrice: true, stock: {
         where: { branchId: dto.branchId }, select: { quantity: true },
       } },
     });
@@ -213,7 +213,7 @@ export class SalesService {
       const unitPrice = toKobo(product.sellingPrice.toString());
       return {
         productId: product.id, productNameSnapshot: product.name,
-        quantity: item.quantity, unitPrice: money(unitPrice),
+        quantity: item.quantity, unitPrice: money(unitPrice), unitCostSnapshot: product.costPrice,
         lineTotal: money(unitPrice * BigInt(item.quantity)),
         totalKobo: unitPrice * BigInt(item.quantity),
       };
@@ -232,7 +232,7 @@ export class SalesService {
           status: 'PENDING_PAYMENT', subtotal: money(totalKobo), discount: money(discountKobo), total,
           items: { create: lines.map((line) => ({
             productId: line.productId, productNameSnapshot: line.productNameSnapshot,
-            quantity: line.quantity, unitPrice: line.unitPrice, lineTotal: line.lineTotal,
+            quantity: line.quantity, unitPrice: line.unitPrice, unitCostSnapshot: line.unitCostSnapshot, lineTotal: line.lineTotal,
           })) },
           payments: { create: {
             reference: 'PAY-' + randomUUID(), businessId: dto.businessId,
@@ -558,7 +558,7 @@ export class SalesService {
 
           const products = await tx.product.findMany({
             where: { businessId: dto.businessId, id: { in: ids }, archivedAt: null },
-            select: { id: true, name: true, sellingPrice: true },
+            select: { id: true, name: true, sellingPrice: true, costPrice: true },
           });
           if (products.length !== ids.length) {
             throw new ConflictException({
@@ -582,7 +582,7 @@ export class SalesService {
             if (unitKobo <= 0n) throw new BadRequestException('Offline price must be positive');
             return {
               productId: item.productId, productNameSnapshot: product.name,
-              quantity: item.quantity, unitPrice: item.unitPrice,
+              quantity: item.quantity, unitPrice: item.unitPrice, unitCostSnapshot: product.costPrice,
               lineLineKobo: unitKobo * BigInt(item.quantity),
             };
           });
@@ -618,7 +618,7 @@ export class SalesService {
               subtotal: money(sumKobo), discount: money(discountKobo), total,
               items: { create: lines.map((item) => ({
                 productId: item.productId, productNameSnapshot: item.productNameSnapshot,
-                quantity: item.quantity, unitPrice: item.unitPrice, lineTotal: money(item.lineLineKobo),
+                quantity: item.quantity, unitPrice: item.unitPrice, unitCostSnapshot: item.unitCostSnapshot, lineTotal: money(item.lineLineKobo),
               })) },
               payments: { create: {
                 reference: 'PAY-' + randomUUID(), businessId: dto.businessId,

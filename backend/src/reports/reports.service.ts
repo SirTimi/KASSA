@@ -74,7 +74,7 @@ export class ReportsService {
         total: true,
         items: { select: {
           quantity: true,
-          product: { select: { costPrice: true } },
+          unitCostSnapshot: true,
         } },
       },
     });
@@ -85,10 +85,10 @@ export class ReportsService {
     for (const sale of sales) {
       revenue += toKobo(sale.total.toString());
       for (const item of sale.items) {
-        if (item.product.costPrice === null) {
+        if (item.unitCostSnapshot === null) {
           missingCosts += item.quantity;
         } else {
-          estimatedCost += toKobo(item.product.costPrice.toString()) * BigInt(item.quantity);
+          estimatedCost += toKobo(item.unitCostSnapshot.toString()) * BigInt(item.quantity);
         }
       }
     }
@@ -98,7 +98,7 @@ export class ReportsService {
       paidSales: sales.length,
       estimatedGrossProfit: missingCosts ? null : asMoney(revenue - estimatedCost),
       missingCostUnits: missingCosts,
-      basis: 'Current catalogue cost prices; historical cost snapshots are not stored.',
+      basis: 'Recorded unit-cost snapshots (offline sales use sync-time cost; older sales use the cost available at migration).',
     };
   }
 

@@ -351,6 +351,7 @@ model SaleItem {
   productNameSnapshot String
   quantity            Int
   unitPrice           Decimal @db.Decimal(14, 2)
+  unitCostSnapshot    Decimal? @db.Decimal(14, 2)
   lineTotal           Decimal @db.Decimal(14, 2)
   sale                Sale    @relation(fields: [saleId], references: [id])
   product             Product @relation(fields: [productId], references: [id])
