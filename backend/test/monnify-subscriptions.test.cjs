@@ -89,6 +89,13 @@ test('wrong amount, currency, invoice or provider transaction reference cannot a
     assert.equal(f.calls.writes, 0);
   }
 }));
+test('accepts documented legacy currency field and rejects inconsistent currency fields', async () => sandbox(async () => {
+  const f = fixture(); mockVerification({ currencyCode: undefined, currency: 'NGN' });
+  assert.equal((await f.service.verifyReference(reference)).status, 'SUCCEEDED');
+  const bad = fixture(); mockVerification({ currency: 'USD' });
+  await assert.rejects(bad.service.verifyReference(reference), { status: 409 });
+  assert.equal(bad.calls.writes, 0);
+}));
 test('partial payments stay pending and cross-provider or environment records cannot activate', async () => sandbox(async () => {
   const f = fixture(); mockVerification({ paymentStatus: 'PARTIALLY_PAID', amountPaid: 1000 });
   assert.equal((await f.service.verifyReference(reference)).status, 'PARTIALLY_PAID');

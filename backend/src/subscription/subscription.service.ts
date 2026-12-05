@@ -172,7 +172,11 @@ export class SubscriptionService {
     if (charge.status !== 'PENDING') return { reference, status: charge.status, expiresAt: null };
 
     const data = await queryMonnify(config, reference);
-    if (data.paymentReference !== reference || data.currencyCode !== charge.currency || charge.currency !== 'NGN' ||
+    // Monnify's documented status responses use currencyCode or currency.
+    // Reject contradictory fields rather than accepting an ambiguous payment.
+    const currency = data.currencyCode ?? data.currency;
+    if (data.paymentReference !== reference || currency !== charge.currency || charge.currency !== 'NGN' ||
+        (data.currencyCode !== undefined && data.currency !== undefined && data.currencyCode !== data.currency) ||
         !validMonnifyReference(data.transactionReference) || (charge.gatewayReference && charge.gatewayReference !== data.transactionReference)) {
       throw new ConflictException('Monnify payment details do not match the subscription invoice');
     }

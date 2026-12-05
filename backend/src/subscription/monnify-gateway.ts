@@ -54,7 +54,7 @@ export function initializeMonnify(config: MonnifyConfig, token: string, input: o
   return call<MonnifyInitialization>(config, '/api/v1/merchant/transactions/init-transaction', 'POST', 'Bearer ' + token, input);
 }
 
-export type MonnifyTransaction = { paymentReference?: string; transactionReference?: string; paymentStatus?: string; currencyCode?: string; amountPaid?: string | number; totalPayable?: string | number; paidOn?: string };
+export type MonnifyTransaction = { paymentReference?: string; transactionReference?: string; paymentStatus?: string; currencyCode?: string; currency?: string; amountPaid?: string | number; totalPayable?: string | number; paidOn?: string };
 export async function queryMonnify(config: MonnifyConfig, reference: string) {
   const token = await monnifyToken(config);
   return call<MonnifyTransaction>(config, '/api/v2/merchant/transactions/query?paymentReference=' + encodeURIComponent(reference), 'GET', 'Bearer ' + token);
