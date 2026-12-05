@@ -9,19 +9,22 @@ function resolvePath(segments: string[], method: "GET" | "POST" | "PATCH"): stri
   if (method !== "PATCH" && segments.length === 1 && ["categories", "products"].includes(segments[0])) {
     return segments[0];
   }
+  if (method === "PATCH" && segments.length === 2 && segments[0] === "products" && /^[a-f0-9-]{36}$/i.test(segments[1])) {
+    return `products/${segments[1]}`;
+  }
   if (
     method === "PATCH" && segments.length === 3 &&
-    segments[0] === "products" && segments[2] === "barcode" &&
+    segments[0] === "products" && ["barcode", "archive"].includes(segments[2]) &&
     /^[a-f0-9-]{36}$/i.test(segments[1])
   ) {
-    return `products/${segments[1]}/barcode`;
+    return `products/${segments[1]}/${segments[2]}`;
   }
   if (
     method === "POST" && segments.length === 3 &&
-    segments[0] === "products" && segments[2] === "restock" &&
+    segments[0] === "products" && ["restock", "adjust-stock"].includes(segments[2]) &&
     /^[a-f0-9-]{36}$/i.test(segments[1])
   ) {
-    return `products/${segments[1]}/restock`;
+    return `products/${segments[1]}/${segments[2]}`;
   }
   return null;
 }

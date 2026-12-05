@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
 import { ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 import { SalesService } from './sales.service';
+import { SaleDisputeDto } from './dto/sale-dispute.dto';
 
 @ApiTags('Sales') @ApiBearerAuth() @UseGuards(AccessTokenGuard) @Controller('sales')
 export class SalesController {
@@ -53,6 +54,16 @@ export class SalesController {
   one(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string) {
     return this.sales.getOne(request.userId, id);
   }
+  @Get(':saleId/dispute')
+  dispute(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string) {
+    return this.sales.getDispute(request.userId, id);
+  }
+
+  @Post(':saleId/dispute')
+  submitDispute(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string, @Body() dto: SaleDisputeDto) {
+    return this.sales.submitDispute(request.userId, id, dto);
+  }
+
   @Get(':saleId/verification-status')
   @ApiOperation({ summary: 'Return actual payment record status; bank/POS auto verification is unavailable until connected' })
   verificationStatus(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string) {

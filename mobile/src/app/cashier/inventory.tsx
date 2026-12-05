@@ -1,7 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useKassaSession } from '@/components/kassa-demo/api';
+import { useKassaSession, type KassaScope } from '@/components/kassa-demo/api';
+import InventoryProductManagement from '@/components/kassa-demo/inventory-product-management';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { KScreen, KCard, KField } from '@/components/kassa-demo/ui';
 import { C } from '@/components/kassa-demo/theme';
@@ -15,6 +16,8 @@ type Tab = 'Catalogue' | 'Categories' | 'Low Stock';
 type Product = {
   id: string; name: string; sku: string; categoryId: string | null; category: string;
   price: string; stock: number; lowStockThreshold: number;
+  barcode: string | null; brand: string | null; unit: string | null; description: string | null;
+  costPrice: string | null; archivedAt: string | null;
   status: 'In stock' | 'Low stock' | 'Out of stock';
 };
 type Category = {
@@ -37,6 +40,9 @@ export default function Inventory() {
   const scope = session.scope;
   const [tab, setTab] = useState<Tab>('Catalogue');
   const [products, setProducts] = useState<Product[]>([]);
+  const [archivedProducts, setArchivedProducts] = useState<Product[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [managedProduct, setManagedProduct] = useState<{ product: Product; scope: KassaScope } | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All categories');
@@ -58,14 +64,15 @@ export default function Inventory() {
     const q = '?businessId=' + encodeURIComponent(scope.businessId) +
       '&branchId=' + encodeURIComponent(scope.branchId);
     try {
-      const [p, c] = await Promise.all([
+      const [p, c, archived] = await Promise.all([
         session.request<Product[]>('inventory/products' + q),
         session.request<Category[]>('inventory/categories' + q),
+        scope.myRole === 'Owner' ? session.request<Product[]>('inventory/products' + q + '&status=archived') : Promise.resolve([]),
       ]);
-      if (!Array.isArray(p) || !Array.isArray(c)) throw new Error('Inventory data was invalid.');
-      if (alive()) { setProducts(p); setCategories(c); }
+      if (!Array.isArray(p) || !Array.isArray(c) || !Array.isArray(archived)) throw new Error('Inventory data was invalid.');
+      if (alive()) { setProducts(p); setCategories(c); setArchivedProducts(archived); }
     } catch (cause) {
-      if (alive()) { setProducts([]); setCategories([]); setError(cause instanceof Error ? cause.message : 'Cannot load inventory.'); }
+      if (alive()) { setProducts([]); setCategories([]); setArchivedProducts([]); setError(cause instanceof Error ? cause.message : 'Cannot load inventory.'); }
     } finally { if (alive()) setLoading(false); }
   }, [scope, session]);
 
@@ -162,6 +169,25 @@ export default function Inventory() {
         onPress={() => { setRestockProduct(null); setRestockQty(''); setRestockOpen(v => !v); }}/>}
       <SmallAction label="Refresh" secondary disabled={loading} onPress={() => { void load(); }}/>
     </View>
+    {scope?.myRole === 'Owner' && tab === 'Catalogue' && <KCard>
+      <SmallAction label={(showArchived ? 'Hide archived products' : 'Archived products') + ' (' + archivedProducts.length + ')'} secondary onPress={() => setShowArchived(v => !v)}/>
+      {showArchived && <View>
+        <Text style={s.muted}>Archived products cannot be sold. Their stock and history are retained.</Text>
+        {!archivedProducts.length && <Text style={s.muted}>No archived products.</Text>}
+        {archivedProducts.map(product => <View key={product.id}>
+          <RecordRow title={product.name} subtitle={'SKU: ' + product.sku + ' · ' + product.stock + ' units'} amount={money(product.price)} status="Archived" tone="gray"/>
+          <SmallAction label="Restore product" secondary onPress={() => setManagedProduct({ product, scope })}/>
+        </View>)}
+      </View>}
+    </KCard>}
+    {managedProduct && scope?.myRole === 'Owner' && scope.businessId === managedProduct.scope.businessId && scope.branchId === managedProduct.scope.branchId &&
+      <InventoryProductManagement key={managedProduct.product.id + scope.branchId}
+        product={managedProduct.product} scope={managedProduct.scope} categories={categories}
+        onClose={() => setManagedProduct(null)} onSaved={() => {
+          setManagedProduct(null);
+          void load();
+          void store.refreshCatalog();
+        }}/>}
     {categoryForm && tab === 'Categories' && <KCard>
       <KField label="Category name" value={newCategory} onChangeText={setNewCategory} placeholder="Enter category name"/>
       <SmallAction label={busy ? 'Saving…' : 'Save category'} disabled={busy} onPress={() => { void addCategory(); }}/>
@@ -221,6 +247,9 @@ export default function Inventory() {
             subtitle={'SKU: ' + item.sku + ' · ' + item.stock + ' units · ' + item.category}
             amount={money(item.price)} status={status}
             tone={status === 'In stock' ? 'green' : status === 'Low stock' ? 'orange' : 'red'}/>
+          {scope?.myRole === 'Owner' && <View style={s.restockLink}>
+            <SmallAction label="Manage product" secondary onPress={() => setManagedProduct({ product: item, scope })}/>
+          </View>}
           {tab === 'Low Stock' && <View style={s.restockLink}>
             <SmallAction label={'Restock ' + item.name} secondary
               onPress={() => { setRestockProduct(item); setRestockQty(''); setRestockOpen(true); }} />

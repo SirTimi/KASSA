@@ -7,7 +7,7 @@ type RouteContext = { params: Promise<{ action: string }> };
 
 export async function POST(request: NextRequest, { params }: RouteContext) {
   const { action } = await params;
-  if (!["register", "login", "register-invite"].includes(action)) {
+  if (!["register", "login", "register-invite", "forgot-password", "reset-password"].includes(action)) {
     return NextResponse.json({ message: "Not found" }, { status: 404 });
   }
   const invalid = validateJsonRequest(request);
@@ -26,6 +26,15 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     const { status, body } = await forwardToBackend(backendPath, { method: "POST", body: input });
     if (status < 200 || status >= 300) {
       return NextResponse.json(body, { status });
+    }
+
+    if (action === "forgot-password" || action === "reset-password") {
+      const response = NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+      if (action === "reset-password") {
+        response.cookies.delete(SESSION_COOKIE);
+        response.cookies.delete(REMEMBER_COOKIE);
+      }
+      return response;
     }
 
     if (!body || typeof body !== "object" || Array.isArray(body)) {

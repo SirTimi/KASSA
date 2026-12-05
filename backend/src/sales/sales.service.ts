@@ -1,3 +1,4 @@
+import { SaleDisputeDto, DISPUTE_REASONS } from './dto/sale-dispute.dto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { saleDiscountKobo } from './sale-discount';
@@ -63,7 +64,7 @@ export class SalesService {
   async catalog(userId: string, query: SalesListQueryDto) {
     await this.checkAccess(userId, query.businessId, query.branchId);
     const products = await this.prisma.product.findMany({
-      where: { businessId: query.businessId },
+      where: { businessId: query.businessId, archivedAt: null },
       select: {
         id: true, name: true, sku: true, barcode: true, categoryId: true,
         sellingPrice: true, lowStockThreshold: true,
@@ -108,6 +109,7 @@ export class SalesService {
     const matches = await this.prisma.product.findMany({
       where: {
         businessId: query.businessId,
+        archivedAt: null,
         OR: [
           { barcode: { in: barcodes } },
           { sku: { equals: code, mode: 'insensitive' } },
@@ -197,8 +199,8 @@ export class SalesService {
       if (!customer) throw new BadRequestException('Customer not found in this business');
     }
     const products = await this.prisma.product.findMany({
-      where: { businessId: dto.businessId, id: { in: ids } },
-      select: { id: true, name: true, sellingPrice: true, stock: {
+      where: { businessId: dto.businessId, id: { in: ids }, archivedAt: null },
+      select: { id: true, name: true, sellingPrice: true, costPrice: true, stock: {
         where: { branchId: dto.branchId }, select: { quantity: true },
       } },
     });
@@ -212,7 +214,7 @@ export class SalesService {
       const unitPrice = toKobo(product.sellingPrice.toString());
       return {
         productId: product.id, productNameSnapshot: product.name,
-        quantity: item.quantity, unitPrice: money(unitPrice),
+        quantity: item.quantity, unitPrice: money(unitPrice), unitCostSnapshot: product.costPrice,
         lineTotal: money(unitPrice * BigInt(item.quantity)),
         totalKobo: unitPrice * BigInt(item.quantity),
       };
@@ -231,7 +233,7 @@ export class SalesService {
           status: 'PENDING_PAYMENT', subtotal: money(totalKobo), discount: money(discountKobo), total,
           items: { create: lines.map((line) => ({
             productId: line.productId, productNameSnapshot: line.productNameSnapshot,
-            quantity: line.quantity, unitPrice: line.unitPrice, lineTotal: line.lineTotal,
+            quantity: line.quantity, unitPrice: line.unitPrice, unitCostSnapshot: line.unitCostSnapshot, lineTotal: line.lineTotal,
           })) },
           payments: { create: {
             reference: 'PAY-' + randomUUID(), businessId: dto.businessId,
@@ -364,6 +366,44 @@ export class SalesService {
       await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');
     }
     return this.serialize(sale);
+  }
+
+  async getDispute(userId: string, id: string) {
+    const sale = await this.getOne(userId, id);
+    await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');
+    const dispute = await this.prisma.saleDispute.findUnique({
+      where: { saleId: id },
+      select: { id: true, saleId: true, reason: true, description: true, createdAt: true },
+    });
+    return { dispute };
+  }
+
+  async submitDispute(userId: string, id: string, dto: SaleDisputeDto) {
+    const sale = await this.getOne(userId, id);
+    await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');
+    const description = dto.description.trim();
+    if (!DISPUTE_REASONS.includes(dto.reason) || !description || description.length > 700) throw new BadRequestException('Select a reason and describe the issue in up to 700 characters');
+    if (sale.status === 'DRAFT') throw new BadRequestException('Complete checkout before reporting a transaction');
+    try {
+      return await this.prisma.$transaction(async tx => {
+        const dispute = await tx.saleDispute.create({
+          data: { saleId: id, requesterId: userId, reason: dto.reason, description },
+          select: { id: true, saleId: true, reason: true, description: true, createdAt: true },
+        });
+        const thread = await tx.supportThread.upsert({ where: { userId }, create: { userId, status: 'OPEN' }, update: { status: 'OPEN' } });
+        await tx.supportMessage.create({
+          data: { threadId: thread.id, authorId: userId, body: 'Transaction dispute: ' + sale.reference + '\nCase: ' + dispute.id + '\nReason: ' + dto.reason + '\n' + description },
+        });
+        return { dispute };
+      });
+    } catch (cause) {
+      if ((cause as { code?: string })?.code === 'P2002') {
+        const existing = await this.getDispute(userId, id);
+        if (existing.dispute && existing.dispute.reason === dto.reason && existing.dispute.description === description) return existing;
+        throw new ConflictException('A dispute already exists for this transaction. Follow up with KASSA Support.');
+      }
+      throw cause;
+    }
   }
 
   async confirmCash(userId: string, id: string, dto: ConfirmCashDto) {
@@ -556,13 +596,13 @@ export class SalesService {
           if (repeated) return repeated;
 
           const products = await tx.product.findMany({
-            where: { businessId: dto.businessId, id: { in: ids } },
-            select: { id: true, name: true, sellingPrice: true },
+            where: { businessId: dto.businessId, id: { in: ids }, archivedAt: null },
+            select: { id: true, name: true, sellingPrice: true, costPrice: true },
           });
           if (products.length !== ids.length) {
             throw new ConflictException({
               code: 'OFFLINE_PRODUCT_UNAVAILABLE',
-              message: 'A product was deleted or transferred. This cash sale needs owner review.',
+              message: 'A product is archived or unavailable. This cash sale needs owner review.',
             });
           }
           const productMap = new Map(products.map((p) => [p.id, p]));
@@ -581,7 +621,7 @@ export class SalesService {
             if (unitKobo <= 0n) throw new BadRequestException('Offline price must be positive');
             return {
               productId: item.productId, productNameSnapshot: product.name,
-              quantity: item.quantity, unitPrice: item.unitPrice,
+              quantity: item.quantity, unitPrice: item.unitPrice, unitCostSnapshot: product.costPrice,
               lineLineKobo: unitKobo * BigInt(item.quantity),
             };
           });
@@ -617,7 +657,7 @@ export class SalesService {
               subtotal: money(sumKobo), discount: money(discountKobo), total,
               items: { create: lines.map((item) => ({
                 productId: item.productId, productNameSnapshot: item.productNameSnapshot,
-                quantity: item.quantity, unitPrice: item.unitPrice, lineTotal: money(item.lineLineKobo),
+                quantity: item.quantity, unitPrice: item.unitPrice, unitCostSnapshot: item.unitCostSnapshot, lineTotal: money(item.lineLineKobo),
               })) },
               payments: { create: {
                 reference: 'PAY-' + randomUUID(), businessId: dto.businessId,

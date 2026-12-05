@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { compare, hash } from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -8,6 +8,8 @@ import { RefreshSessionDto } from './dto/refresh-session.dto';
 import { RegisterDto } from './dto/register.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-recovery.dto';
+import { recoveryConfig, sendRecoveryEmail } from './recovery-email';
 
 const ACCESS_TOKEN_SECONDS = 15 * 60;
 const REMEMBER_DAYS = 30;
@@ -31,20 +33,26 @@ export class AuthService {
     private readonly jwt: JwtService,
   ) {}
 
-  private async resultFor(user: PublicUser, rememberMe = false) {
-    const accessToken = await this.jwt.signAsync({ sub: user.id, scope: 'access' });
+  private async resultFor(user: PublicUser, rememberMe = false, authVersion = 0) {
+    const accessToken = await this.jwt.signAsync({ sub: user.id, scope: 'access', ver: authVersion });
     if (!rememberMe) {
       return { user, tokenType: 'Bearer', accessToken, expiresInSeconds: ACCESS_TOKEN_SECONDS };
     }
 
     // The browser receives an opaque random token; the database stores only its hash.
     const refreshToken = randomBytes(32).toString('base64url');
-    await this.prisma.authSession.create({
-      data: {
-        userId: user.id,
-        tokenHash: digest(refreshToken),
-        expiresAt: new Date(Date.now() + REMEMBER_SECONDS * 1000),
-      },
+    await this.prisma.$transaction(async tx => {
+      // Acquire the user row lock before creating a remembered session. A
+      // concurrent reset either invalidates this login or deletes its session.
+      const claim = await tx.user.updateMany({ where: { id: user.id, authVersion }, data: { authVersion: { increment: 0 } } });
+      if (claim.count !== 1) throw new UnauthorizedException('Password changed; sign in again');
+      await tx.authSession.create({
+        data: {
+          userId: user.id,
+          tokenHash: digest(refreshToken),
+          expiresAt: new Date(Date.now() + REMEMBER_SECONDS * 1000),
+        },
+      });
     });
     return {
       user,
@@ -90,14 +98,14 @@ export class AuthService {
       email: user.email,
       fullName: user.fullName,
       phone: user.phone,
-    }, dto.rememberMe === true);
+    }, dto.rememberMe === true, user.authVersion);
   }
 
   async refresh(dto: RefreshSessionDto) {
     const session = await this.prisma.authSession.findUnique({
       where: { tokenHash: digest(dto.refreshToken) },
       include: {
-        user: { select: { id: true, email: true, fullName: true, phone: true } },
+        user: { select: { id: true, email: true, fullName: true, phone: true, authVersion: true } },
       },
     });
     if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now() ||
@@ -105,10 +113,11 @@ export class AuthService {
       throw new UnauthorizedException('Remembered session has expired or was revoked');
     }
     // Do not extend the session's absolute expiry during refresh.
+    const { authVersion, ...publicUser } = session.user;
     return {
-      user: session.user,
+      user: publicUser,
       tokenType: 'Bearer',
-      accessToken: await this.jwt.signAsync({ sub: session.user.id, scope: 'access' }),
+      accessToken: await this.jwt.signAsync({ sub: session.user.id, scope: 'access', ver: authVersion }),
       expiresInSeconds: ACCESS_TOKEN_SECONDS,
     };
   }
@@ -137,7 +146,7 @@ export class AuthService {
     await this.prisma.$transaction(async (tx) => {
       const claim = await tx.user.updateMany({
         where: { id: userId, passwordHash: user.passwordHash },
-        data: { passwordHash: nextHash },
+        data: { passwordHash: nextHash, authVersion: { increment: 1 }, resetTokenHash: null, resetExpiresAt: null, resetIssuedAt: null },
       });
       if (claim.count !== 1) throw new ConflictException('Password changed in another session; sign in again');
       await tx.authSession.deleteMany({ where: { userId } });
@@ -168,6 +177,7 @@ export class AuthService {
         data: {
           email: 'deleted_' + userId + '@accounts.invalid',
           passwordHash: disabledHash,
+          authVersion: { increment: 1 }, resetTokenHash: null, resetExpiresAt: null, resetIssuedAt: null,
           fullName: 'Deleted Kassa user',
           phone: null,
         },
@@ -178,6 +188,54 @@ export class AuthService {
       await tx.authSession.deleteMany({ where: { userId } });
     });
     return { closed: true, message: 'Your login is permanently closed. Financial and business records may be retained.' };
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto) {
+    const config = recoveryConfig();
+    const generic = { message: 'If an eligible account exists, a password reset email will be sent. Check your inbox and spam folder.' };
+    const user = await this.prisma.user.findUnique({
+      where: { email: dto.email.trim().toLowerCase() },
+      select: { id: true, email: true, authVersion: true },
+    });
+    if (!user || user.email.endsWith('@accounts.invalid')) return generic;
+    const now = new Date();
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = digest(token);
+    // Reserve at most one email per account per minute, including across replicas.
+    const claim = await this.prisma.user.updateMany({
+      where: { id: user.id, email: user.email, authVersion: user.authVersion, OR: [{ resetIssuedAt: null }, { resetIssuedAt: { lte: new Date(now.getTime() - 60_000) } }] },
+      data: { resetTokenHash: tokenHash, resetIssuedAt: now, resetExpiresAt: new Date(now.getTime() + 30 * 60_000) },
+    });
+    if (claim.count !== 1) return generic;
+    try {
+      await sendRecoveryEmail(config, user.email, token);
+    } catch {
+      // No email addresses, reset tokens, provider payloads or credentials in logs.
+      Logger.warn('Password recovery email delivery failed', 'AuthService');
+      await this.prisma.user.updateMany({ where: { id: user.id, resetTokenHash: tokenHash }, data: { resetTokenHash: null, resetExpiresAt: null } });
+    }
+    return generic;
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    if (Buffer.byteLength(dto.newPassword, 'utf8') > 72) throw new BadRequestException('Password must not exceed 72 UTF-8 bytes');
+    const tokenHash = digest(dto.token);
+    const user = await this.prisma.user.findUnique({
+      where: { resetTokenHash: tokenHash },
+      select: { id: true, email: true, authVersion: true, resetExpiresAt: true },
+    });
+    const invalid = () => new BadRequestException('Invalid or expired reset link. Request a new one.');
+    if (!user || user.email.endsWith('@accounts.invalid') || !user.resetExpiresAt || user.resetExpiresAt.getTime() <= Date.now()) throw invalid();
+    const nextHash = await hash(dto.newPassword, 12);
+    await this.prisma.$transaction(async tx => {
+      const claimed = await tx.user.updateMany({
+        where: { id: user.id, email: user.email, authVersion: user.authVersion, resetTokenHash: tokenHash, resetExpiresAt: { gt: new Date() } },
+        data: { passwordHash: nextHash, authVersion: { increment: 1 }, resetTokenHash: null, resetExpiresAt: null, resetIssuedAt: null },
+      });
+      if (claimed.count !== 1) throw invalid();
+      await tx.authSession.deleteMany({ where: { userId: user.id } });
+    });
+    return { message: 'Password reset successfully. Sign in with your new password.' };
   }
 
   async getProfile(id: string) {

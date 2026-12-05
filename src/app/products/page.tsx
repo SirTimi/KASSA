@@ -15,20 +15,10 @@ import {
 import KassaSidebar from "@/components/KassaSidebar"; 
 import { useSearchParams, useRouter } from "next/navigation"; 
 import Link from "next/link";
+import ProductManagement from "./product-management";
 import { formatNaira, getInventoryContext, getInventoryProducts, getInventoryCategories, assignProductBarcode, type InventoryProduct, type InventoryContext } from "@/lib/inventory-client"; 
   
-type Product = {
-  id: string;
-  categoryId: string | null;
-  lowStockThreshold: number;
-  name: string; 
-  sku: string;
-  barcode: string | null; 
-  category: string; 
-  price: string; 
-  stock: number; 
-  status: "In stock" | "Low stock" | "Out of stock"; 
-}; 
+type Product = InventoryProduct & { rawPrice: string }; 
   
 type Category = {
   id: string;
@@ -134,6 +124,9 @@ function ProductsPageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [context, setContext] = useState<InventoryContext | null>(null);
+  const [archivedProducts, setArchivedProducts] = useState<InventoryProduct[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [managedProduct, setManagedProduct] = useState<{ product: InventoryProduct; context: InventoryContext } | null>(null);
   const [barcodeProduct, setBarcodeProduct] = useState<Product | null>(null);
   const [barcodeValue, setBarcodeValue] = useState("");
   const [barcodeError, setBarcodeError] = useState("");
@@ -252,17 +245,13 @@ function ProductsPageContent() {
       setError("");
       try {
         const context = await getInventoryContext();
-        const [productList, categoryList] = await Promise.all([
+        const [productList, categoryList, archivedList] = await Promise.all([
           getInventoryProducts(context), getInventoryCategories(context),
+          context.myRole === "Owner" ? getInventoryProducts(context, "archived") : Promise.resolve([]),
         ]);
         if (cancelled) return;
-        setProducts(productList.map((product: InventoryProduct) => ({
-          id: product.id, name: product.name, sku: product.sku,
-          barcode: product.barcode,
-          categoryId: product.categoryId, lowStockThreshold: product.lowStockThreshold,
-          category: product.category, price: formatNaira(product.price),
-          stock: product.stock, status: product.status,
-        })));
+        setProducts(productList.map((product: InventoryProduct) => ({ ...product, rawPrice: product.price, price: formatNaira(product.price) })));
+        setArchivedProducts(archivedList);
         setCategories(categoryList.map((category) => ({
           id: category.id, name: category.name, products: category.products,
           stockValue: formatNaira(category.stockValue), status: category.status,
@@ -273,6 +262,7 @@ function ProductsPageContent() {
       } catch (cause) {
         if (!cancelled) {
           setProducts([]);
+          setArchivedProducts([]);
           setCategories([]);
           setError(cause instanceof Error ? cause.message : "Unable to load inventory.");
         }
@@ -580,6 +570,22 @@ function ProductsPageContent() {
               </div> 
             </div> 
  
+            {context?.myRole === "Owner" && <div className="mx-4 mb-4 sm:mx-6 lg:mx-8">
+              <button type="button" className="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm text-emerald-800" onClick={() => setShowArchived(v => !v)}>
+                {showArchived ? "Hide archived products" : "Archived products"} ({archivedProducts.length})
+              </button>
+              {showArchived && <div className="mt-3 rounded-xl border border-gray-200 bg-white p-4">
+                <p className="mb-2 text-sm text-gray-500">Archived products cannot be sold. Their stock and transaction history are retained.</p>
+                {archivedProducts.length === 0 && <p className="text-sm text-gray-500">No archived products.</p>}
+                {archivedProducts.map(product => <div key={product.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 py-3 last:border-0">
+                  <div><p className="text-sm font-medium text-gray-900">{product.name}</p><p className="text-xs text-gray-500">SKU {product.sku} · {product.stock} units in this branch</p></div>
+                  <button type="button" className="text-sm font-medium text-emerald-800 hover:underline" onClick={() => setManagedProduct({ product, context })}>Restore</button>
+                </div>)}
+              </div>}
+            </div>}
+            {managedProduct && context?.myRole === "Owner" && context.businessId === managedProduct.context.businessId && context.branchId === managedProduct.context.branchId && <ProductManagement key={managedProduct.product.id + context.branchId}
+              product={managedProduct.product} context={managedProduct.context} categories={categories}
+              onClose={() => setManagedProduct(null)} onSaved={() => { setManagedProduct(null); setRefreshRevision(v => v + 1); }}/>}
             {/* Catalogue Table */} 
             <div className="mx-4 overflow-x-auto rounded-xl border border-gray-200 bg-white sm:mx-6 lg:mx-8 "> 
               <table className="w-full min-w-[720px] text-sm "> 
@@ -645,6 +651,8 @@ function ProductsPageContent() {
  
                       <td className="px-6 py-4 whitespace-nowrap"> 
                         <div className="flex items-center gap-3">
+                          {context?.myRole === "Owner" && <button type="button" onClick={() => setManagedProduct({ product: { ...p, price: p.rawPrice }, context })}
+                            className="whitespace-nowrap text-xs font-medium text-emerald-800 hover:underline">Manage</button>}
                           <button type="button" onClick={() => beginBarcodeEdit(p)}
                             aria-label={`Assign barcode for ${p.name}`}
                             className="whitespace-nowrap text-xs font-medium text-emerald-800 hover:underline">

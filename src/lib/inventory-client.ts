@@ -12,6 +12,10 @@ export type InventoryProduct = {
   name: string;
   sku: string;
   barcode: string | null;
+  brand: string | null;
+  unit: string | null;
+  description: string | null;
+  archivedAt: string | null;
   categoryId: string | null;
   category: string;
   price: string;
@@ -80,8 +84,8 @@ export async function getInventoryContext(): Promise<InventoryContext> {
   };
 }
 
-export function getInventoryProducts(context: InventoryContext) {
-  const query = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
+export function getInventoryProducts(context: InventoryContext, status: "active" | "archived" | "all" = "active") {
+  const query = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId, ...(status !== "active" ? { status } : {}) });
   return inventoryFetch<InventoryProduct[]>(`/api/inventory/products?${query}`);
 }
 
@@ -116,4 +120,20 @@ export async function assignProductBarcode(context: InventoryContext, productId:
       Array.isArray(message) ? message.join(". ") : "Unable to save product barcode");
   }
   return data as { id: string; name: string; sku: string; barcode: string | null };
+}
+
+export async function mutateInventoryProduct(context: InventoryContext, productId: string, action: "edit" | "archive" | "adjust-stock", data: Record<string, unknown>) {
+  const path = "/api/inventory/products/" + encodeURIComponent(productId) + (action === "edit" ? "" : "/" + action);
+  const response = await fetch(path, {
+    method: action === "adjust-stock" ? "POST" : "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...data, businessId: context.businessId, branchId: context.branchId }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = result?.message;
+    throw new Error(typeof message === "string" ? message : Array.isArray(message) ? message.join(". ") : "Unable to save product changes.");
+  }
+  return result;
 }

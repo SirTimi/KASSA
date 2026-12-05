@@ -47,6 +47,10 @@ export function validateJsonRequest(request: NextRequest): NextResponse | null {
   if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
     return NextResponse.json({ message: "JSON request required." }, { status: 415 });
   }
+  return validateSameOrigin(request);
+}
+
+export function validateSameOrigin(request: NextRequest): NextResponse | null {
   const origin = request.headers.get("origin");
   if (origin) {
     // Next.js can normalize request.nextUrl.origin to localhost even when a
@@ -150,4 +154,13 @@ export async function authenticatedRead(
     // remembered session. Clear it only after an explicit 401 from refresh.
     return upstreamError();
   }
+}
+
+export function forwardRawToBackend(path: string, token: string, options: { method?: "GET" | "POST"; contentType?: string; body?: Uint8Array<ArrayBuffer> } = {}) {
+  return fetch(BACKEND_URL + "/api/v1" + path, {
+    method: options.method ?? "GET",
+    headers: { Authorization: "Bearer " + token, ...(options.contentType ? { "Content-Type": options.contentType } : {}) },
+    ...(options.body ? { body: options.body } : {}),
+    cache: "no-store", signal: AbortSignal.timeout(30_000),
+  });
 }
