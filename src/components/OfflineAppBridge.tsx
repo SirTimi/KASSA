@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { WifiOff } from "lucide-react";
 import { useBrowserOnline } from "@/lib/browser-state";
-import { getOfflineWorkspace, offlineSectionAllowed, setOfflineActiveUser, workspaceFresh } from "@/lib/offline-sales";
+import { getOfflineWorkspace, offlineSectionAllowed, setOfflineActiveUser, syncOfflineSales, workspaceFresh } from "@/lib/offline-sales";
 import { prepareCurrentStaffOffline } from "@/lib/offline-preparation";
 
 const SECTIONS: Array<[string, string]> = [
@@ -87,6 +87,9 @@ export default function OfflineAppBridge() {
             typeof (profile as { id: unknown }).id === "string") {
             const userId = (profile as { id: string }).id;
             await setOfflineActiveUser(userId);
+            // Retry pending device sales even when the cashier reconnects on
+            // the normal dashboard instead of returning to the offline page.
+            await syncOfflineSales().catch(() => undefined);
             try {
               await prepareCurrentStaffOffline(userId, false,
                 profile as { fullName?: string; email?: string; phone?: string | null });

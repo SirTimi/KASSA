@@ -543,6 +543,7 @@ export class SalesService {
    * or stock as current cloud truth, never turn a conflict into a paid sale.
    */
   async syncOfflineCash(userId: string, dto: OfflineCashSaleDto) {
+    if (dto.expectedUserId && dto.expectedUserId !== userId) throw new ConflictException({ code: 'OFFLINE_IDENTITY_CHANGED', message: 'Sign in as the original cashier before synchronizing this sale.' });
     await this.checkAccess(userId, dto.businessId, dto.branchId, 'Manage sales');
     const channel = dto.channel ?? 'CASH';
     if (channel === 'CASH' && dto.cashReceived !== true) {
@@ -556,8 +557,8 @@ export class SalesService {
     const recordedAt = new Date(dto.recordedAt);
     if (!Number.isFinite(recordedAt.getTime()) ||
       recordedAt.getTime() > Date.now() + 5 * 60_000 ||
-      recordedAt.getTime() < Date.now() - 8 * 86400_000) {
-      throw new BadRequestException('Offline sale date is outside the supported eight-day sync window');
+      recordedAt.getTime() < 0) {
+      throw new BadRequestException('Offline sale date is invalid or in the future');
     }
     const ids = dto.items.map((item) => item.productId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Duplicate product in offline sale');
@@ -566,7 +567,7 @@ export class SalesService {
     const verifyExisting = (saved: Awaited<ReturnType<SalesService['getOfflineExisting']>>) => {
       if (!saved) return null;
       if (saved.businessId !== dto.businessId || saved.branchId !== dto.branchId ||
-        saved.cashierId !== userId || saved.status !== 'PAID' ||
+        saved.cashierId !== userId || saved.status !== 'PAID' || saved.createdAt.getTime() !== recordedAt.getTime() ||
         saved.payments.length !== 1 || saved.payments[0].channel !== channel ||
         saved.payments[0].status !== 'SUCCEEDED' || saved.payments[0].provider !== provider ||
         (saved.customerNameSnapshot ?? null) !== customerName ||
