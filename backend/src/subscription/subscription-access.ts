@@ -69,11 +69,16 @@ export function featureGatesEnabled(): boolean {
   return process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED === 'true';
 }
 
+export function entitlementDomain(): 'test' | 'live' {
+  // Production never grants real entitlements for sandbox or old test charges.
+  return process.env.NODE_ENV === 'production' || process.env.MONNIFY_ENVIRONMENT === 'live' ? 'live' : 'test';
+}
+
 export async function businessEntitlement(prisma: PrismaService, businessId: string) {
   const now = new Date();
   const active = await prisma.subscriptionCharge.findFirst({
     where: {
-      businessId, status: 'SUCCEEDED', periodEnd: { gt: now },
+      businessId, gatewayDomain: entitlementDomain(), status: 'SUCCEEDED', periodEnd: { gt: now },
       planCode: { in: PAID_PLAN_CODES },
       OR: [{ periodStart: null }, { periodStart: { lte: now } }],
     },

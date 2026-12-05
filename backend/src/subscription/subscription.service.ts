@@ -9,23 +9,8 @@ import {
   businessEntitlement, featureGatesEnabled,
 } from './subscription-access';
 
-type PaystackResponse = {
-  status?: boolean;
-  data?: {
-    authorization_url?: string; reference?: string;
-    id?: number | string; status?: string; domain?: string; amount?: number;
-    currency?: string; paid_at?: string | null;
-  };
-};
-
-function trustedCheckoutUrl(url: unknown): url is string {
-  if (typeof url !== 'string') return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.origin === 'https://checkout.paystack.com' &&
-      !parsed.username && !parsed.password;
-  } catch { return false; }
-}
+import { monnifyConfig, monnifyToken, initializeMonnify, queryMonnify, trustedMonnifyCheckout, validMonnifyReference, monnifyAmountKobo, type GatewayDomain } from './monnify-gateway';
+import { entitlementDomain } from './subscription-access';
 
 @Injectable()
 export class SubscriptionService {
@@ -34,21 +19,6 @@ export class SubscriptionService {
   /** Approved catalog: server is the sole authority for price and term. */
   private plans() {
     return SUBSCRIPTION_PLANS;
-  }
-
-  private gateway(): { secret: string; domain: 'test' | 'live' } {
-    const secret = process.env.PAYSTACK_SECRET_KEY?.trim() ?? '';
-    if (secret.startsWith('sk_test_') && secret.length >= 16) {
-      return { secret, domain: 'test' };
-    }
-    if (secret.startsWith('sk_live_') && secret.length >= 16 &&
-        process.env.KASSA_BILLING_LIVE_ENABLED === 'true' &&
-        process.env.PAYSTACK_WEBHOOK_SECRET?.startsWith('whsec_')) {
-      return { secret, domain: 'live' };
-    }
-    throw new ServiceUnavailableException(
-      'KASSA subscription payment is not configured. A valid Paystack key and billing setup are required.',
-    );
   }
 
   private async owner(userId: string, businessId: string) {
@@ -61,55 +31,40 @@ export class SubscriptionService {
     }
   }
 
-  private async request(route: string, method: 'GET' | 'POST', body?: object) {
-    const { secret } = this.gateway();
-    let response: Response;
-    try {
-      response = await fetch('https://api.paystack.co' + route, {
-        method, headers: { Authorization: 'Bearer ' + secret,
-          ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(12_000), cache: 'no-store',
-      });
-    } catch {
-      // Outcome may be unknown, so do not mark a reserved charge failed.
-      throw new BadGatewayException('Paystack connection failed. Check billing status before trying again.');
-    }
-    const payload: unknown = await response.json().catch(() => null);
-    return { httpOk: response.ok, payload: payload as PaystackResponse | null };
-  }
-
   async status(userId: string, businessId: string) {
     await this.owner(userId, businessId);
     const charges = await this.prisma.subscriptionCharge.findMany({
       where: { businessId }, orderBy: { createdAt: 'desc' }, take: 40,
     });
     const now = new Date();
+    const domain = entitlementDomain();
     const current = await this.prisma.subscriptionCharge.findFirst({
-      where: { businessId, status: 'SUCCEEDED', planCode: { in: PAID_PLAN_CODES },
+      where: { businessId, gatewayDomain: domain, status: 'SUCCEEDED', planCode: { in: PAID_PLAN_CODES },
         periodEnd: { gt: now }, OR: [{ periodStart: null }, { periodStart: { lte: now } }] },
       orderBy: { periodEnd: 'desc' },
     });
     const scheduled = await this.prisma.subscriptionCharge.findFirst({
-      where: { businessId, status: 'SUCCEEDED', planCode: { in: PAID_PLAN_CODES }, periodStart: { gt: now } },
+      where: { businessId, gatewayDomain: domain, status: 'SUCCEEDED', planCode: { in: PAID_PLAN_CODES }, periodStart: { gt: now } },
       orderBy: { periodStart: 'asc' },
     });
-    const latest = charges.filter(item => item.status === 'SUCCEEDED')
+    const latest = charges.filter(item => item.status === 'SUCCEEDED' && item.gatewayDomain === domain)
       .sort((a, b) => (b.periodEnd?.getTime() ?? 0) - (a.periodEnd?.getTime() ?? 0))[0];
-    const pending = charges.find(item => item.status === 'PENDING') ?? null;
     let configured = false;
-    let environment: 'test' | 'live' | null = null;
-    try { environment = this.gateway().domain; configured = this.plans().length > 0; } catch { /* setup incomplete */ }
+    let environment: GatewayDomain | null = null;
+    try { environment = monnifyConfig().domain; configured = this.plans().length > 0; } catch { /* setup incomplete */ }
+    const pending = environment ? await this.prisma.subscriptionCharge.findFirst({
+      where: { businessId, status: 'PENDING', gatewayProvider: 'MONNIFY', gatewayDomain: environment },
+    }) : null;
     const toCharge = (charge: typeof charges[number]) => ({
       id: charge.id, reference: charge.reference, planName: charge.planName,
       amountKobo: charge.amountKobo, durationDays: charge.durationDays,
-      status: charge.status, environment: charge.gatewayDomain,
+      status: charge.status, environment: charge.gatewayDomain, provider: charge.gatewayProvider,
       confirmedAt: charge.confirmedAt?.toISOString() ?? null,
       periodEnd: charge.periodEnd?.toISOString() ?? null,
       createdAt: charge.createdAt.toISOString(),
     });
     return {
-      configured, environment, currency: 'NGN',
+      configured, environment, provider: 'MONNIFY', entitlementEnvironment: domain, currency: 'NGN',
       plans: this.plans().map(plan => ({
         ...plan,
         testPricing: false,
@@ -127,7 +82,7 @@ export class SubscriptionService {
       scheduled: scheduled ? { planName: scheduled.planName,
         startsAt: scheduled.periodStart?.toISOString() ?? null } : null,
       pending: pending ? { ...toCharge(pending),
-        checkoutUrl: trustedCheckoutUrl(pending.checkoutUrl) ? pending.checkoutUrl : null } : null,
+        checkoutUrl: trustedMonnifyCheckout(pending.checkoutUrl, environment!) ? pending.checkoutUrl : null } : null,
       history: charges.map(toCharge),
       automaticRenewal: false,
     };
@@ -135,14 +90,16 @@ export class SubscriptionService {
 
   async initialize(userId: string, businessId: string, planCode: string) {
     await this.owner(userId, businessId);
-    const { domain } = this.gateway();
+    const config = monnifyConfig();
+    const { domain } = config;
     const plan = this.plans().find(item => item.code === planCode);
     if (!plan) throw new BadRequestException('Choose a configured subscription plan');
     const pending = await this.prisma.subscriptionCharge.findFirst({
-      where: { businessId, status: 'PENDING' },
+      where: { businessId, status: 'PENDING', gatewayProvider: 'MONNIFY', gatewayDomain: domain },
     });
     if (pending) {
-      if (trustedCheckoutUrl(pending.checkoutUrl)) {
+      if (pending.planCode !== plan.code) throw new ConflictException('A different plan is awaiting verification. Resolve that payment first.');
+      if (trustedMonnifyCheckout(pending.checkoutUrl, domain)) {
         return { reference: pending.reference, authorizationUrl: pending.checkoutUrl,
           environment: pending.gatewayDomain };
       }
@@ -151,20 +108,21 @@ export class SubscriptionService {
       );
     }
     const owner = await this.prisma.user.findUnique({
-      where: { id: userId }, select: { email: true },
+      where: { id: userId }, select: { email: true, fullName: true },
     });
     if (!owner?.email) throw new BadRequestException('Your owner account needs a valid email');
     const frontend = (process.env.FRONTEND_URL ?? '').trim().replace(/\/$/, '');
     if (!/^https:\/\/[A-Za-z0-9.-]+(?::443)?$/.test(frontend)) {
       throw new ServiceUnavailableException('A public HTTPS FRONTEND_URL is required for subscription checkout');
     }
+    const token = await monnifyToken(config); // Authenticate before reserving an invoice.
     const ref = 'KSB-' + randomUUID();
-    // A partial unique DB index permits at most one pending charge per business.
+    // One pending charge per business, provider and environment.
     try {
       await this.prisma.subscriptionCharge.create({
         data: { businessId, planCode: plan.code, planName: plan.name,
           durationDays: plan.durationDays, amountKobo: plan.amountKobo,
-          reference: ref, gatewayDomain: domain },
+          reference: ref, gatewayDomain: domain, gatewayProvider: 'MONNIFY' },
       });
     } catch (cause) {
       if ((cause as { code?: string })?.code === 'P2002') {
@@ -173,26 +131,22 @@ export class SubscriptionService {
       throw cause;
     }
 
-    const { httpOk, payload } = await this.request('/transaction/initialize', 'POST', {
-      email: owner.email,
-      amount: String(plan.amountKobo), currency: 'NGN', reference: ref,
-      callback_url: frontend + '/settings?billing=return',
-      metadata: JSON.stringify({ purpose: 'kassa_subscription', businessId, planCode: plan.code }),
+    const result = await initializeMonnify(config, token, {
+      amount: plan.amountKobo / 100, currencyCode: 'NGN', paymentReference: ref,
+      customerEmail: owner.email, customerName: owner.fullName,
+      paymentDescription: 'KASSA subscription: ' + plan.name,
+      contractCode: config.contractCode,
+      redirectUrl: frontend + '/settings?billing=return',
+      paymentMethods: ['CARD', 'ACCOUNT_TRANSFER'],
     });
-    if (!httpOk || payload?.status !== true) {
-      await this.prisma.subscriptionCharge.updateMany({
-        where: { reference: ref, status: 'PENDING' }, data: { status: 'FAILED' },
-      });
-      throw new BadGatewayException('Paystack could not initialize KASSA subscription checkout');
-    }
-    const url = payload.data?.authorization_url;
-    if (payload.data?.reference !== ref || !trustedCheckoutUrl(url)) {
-      throw new BadGatewayException('Paystack returned an invalid checkout; do not retry this charge blindly');
+    if (result.paymentReference !== ref || !validMonnifyReference(result.transactionReference) ||
+        !trustedMonnifyCheckout(result.checkoutUrl, domain)) {
+      throw new BadGatewayException('Monnify returned an unexpected checkout. Verify the existing invoice before retrying.');
     }
     await this.prisma.subscriptionCharge.update({
-      where: { reference: ref }, data: { checkoutUrl: url },
+      where: { reference: ref }, data: { checkoutUrl: result.checkoutUrl, gatewayReference: result.transactionReference },
     });
-    return { reference: ref, authorizationUrl: url, environment: domain };
+    return { reference: ref, authorizationUrl: result.checkoutUrl, environment: domain };
   }
 
   async verify(userId: string, businessId: string, reference: string) {
@@ -211,59 +165,58 @@ export class SubscriptionService {
     }
     const charge = await this.prisma.subscriptionCharge.findUnique({ where: { reference } });
     if (!charge) throw new NotFoundException('Unknown subscription charge');
-    if (charge.status === 'SUCCEEDED') {
-      return { reference, status: 'SUCCEEDED', expiresAt: charge.periodEnd?.toISOString() ?? null };
+    if (charge.gatewayProvider !== 'MONNIFY') throw new ConflictException('Historical Paystack charges require separate reconciliation.');
+    const config = monnifyConfig();
+    if (config.domain !== charge.gatewayDomain) throw new ConflictException('Billing environment mismatch');
+    if (charge.status === 'SUCCEEDED') return { reference, status: 'SUCCEEDED', expiresAt: charge.periodEnd?.toISOString() ?? null };
+    if (charge.status !== 'PENDING') return { reference, status: charge.status, expiresAt: null };
+
+    const data = await queryMonnify(config, reference);
+    if (data.paymentReference !== reference || data.currencyCode !== charge.currency || charge.currency !== 'NGN' ||
+        !validMonnifyReference(data.transactionReference) || (charge.gatewayReference && charge.gatewayReference !== data.transactionReference)) {
+      throw new ConflictException('Monnify payment details do not match the subscription invoice');
     }
-    if (charge.status !== 'PENDING') {
-      return { reference, status: charge.status, expiresAt: null };
-    }
-    const { domain } = this.gateway();
-    if (domain !== charge.gatewayDomain) throw new ConflictException('Billing environment mismatch');
-    const { httpOk, payload } = await this.request(
-      '/transaction/verify/' + encodeURIComponent(reference), 'GET');
-    const data = payload?.data;
-    if (!httpOk || payload?.status !== true || !data) {
-      throw new BadGatewayException('Could not verify this KASSA subscription payment');
-    }
-    if (data.reference !== reference || data.domain !== charge.gatewayDomain ||
-        data.currency !== charge.currency || data.currency !== 'NGN' ||
-        !Number.isSafeInteger(data.amount) || data.amount !== charge.amountKobo) {
-      throw new ConflictException('Paystack payment details do not match the subscription invoice');
-    }
-    if (data.status !== 'success') {
-      // A definitively unsuccessful transaction can be replaced by a new checkout.
-      if (data.status === 'failed' || data.status === 'abandoned') {
-        await this.prisma.subscriptionCharge.updateMany({
-          where: { reference, status: 'PENDING' }, data: { status: 'FAILED' },
-        });
+    if (data.paymentStatus !== 'PAID') {
+      // Partial/overpayments and reversals require operator reconciliation.
+      // Only provider-confirmed, zero-payment expired/failed invoices can be replaced.
+      if (['FAILED', 'EXPIRED'].includes(data.paymentStatus ?? '') && monnifyAmountKobo(data.amountPaid) === 0) {
+        await this.prisma.subscriptionCharge.updateMany({ where: { reference, status: 'PENDING' }, data: { status: 'FAILED' } });
         return { reference, status: 'FAILED', expiresAt: null };
       }
-      return { reference, status: data.status ?? 'PENDING', expiresAt: null };
+      return { reference, status: data.paymentStatus ?? 'PENDING', expiresAt: null };
     }
-    if (!data.id || !/^\d+$/.test(String(data.id))) {
-      throw new ConflictException('Paystack returned an invalid transaction ID');
-    }
-    const paidAt = data.paid_at && Number.isFinite(Date.parse(data.paid_at))
-      ? new Date(data.paid_at) : new Date();
-    // Per-business pending uniqueness means there is at most one concurrent
-    // payment being fulfilled. The conditional update prevents double extension.
+    if (monnifyAmountKobo(data.amountPaid) !== charge.amountKobo) throw new ConflictException('Monnify payment amount does not match the subscription invoice');
+    const transactionReference = data.transactionReference;
+    // The merchant must bear gateway fees so the invoice principal matches the amount paid.
+    // Use verified server time if the provider date format is not an unambiguous ISO timestamp.
+    const parsed = typeof data.paidOn === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(data.paidOn) ? Date.parse(data.paidOn) : NaN;
+    const now = new Date();
+    const paidAt = Number.isFinite(parsed) && parsed <= now.getTime() + 300000 && parsed >= charge.createdAt.getTime() - 300000 ? new Date(parsed) : now;
     await this.prisma.$transaction(async tx => {
       const current = await tx.subscriptionCharge.findUnique({ where: { reference } });
       if (!current || current.status !== 'PENDING') return;
       const latest = await tx.subscriptionCharge.findFirst({
-        where: { businessId: current.businessId, status: 'SUCCEEDED' },
+        where: { businessId: current.businessId, status: 'SUCCEEDED', gatewayDomain: current.gatewayDomain },
         orderBy: { periodEnd: 'desc' }, select: { periodEnd: true },
       });
       const start = latest?.periodEnd && latest.periodEnd > paidAt ? latest.periodEnd : paidAt;
       const end = new Date(start.getTime() + current.durationDays * 86_400_000);
       await tx.subscriptionCharge.updateMany({
-        where: { id: current.id, status: 'PENDING' },
-        data: { status: 'SUCCEEDED', providerTxnId: String(data.id),
-          confirmedAt: paidAt, periodStart: start, periodEnd: end },
+        where: { id: current.id, status: 'PENDING', gatewayProvider: 'MONNIFY', gatewayDomain: config.domain },
+        data: { status: 'SUCCEEDED', providerTxnId: 'MONNIFY:' + config.domain + ':' + transactionReference,
+          gatewayReference: transactionReference, confirmedAt: paidAt, periodStart: start, periodEnd: end },
       });
     });
     const saved = await this.prisma.subscriptionCharge.findUnique({ where: { reference } });
-    return { reference, status: saved?.status ?? 'PENDING',
-      expiresAt: saved?.periodEnd?.toISOString() ?? null };
+    return { reference, status: saved?.status ?? 'PENDING', expiresAt: saved?.periodEnd?.toISOString() ?? null };
+  }
+
+  async monnifyNotification(reference: string, gatewayReference: string) {
+    const config = monnifyConfig();
+    const charge = await this.prisma.subscriptionCharge.findUnique({ where: { reference } });
+    if (!charge || charge.gatewayProvider !== 'MONNIFY' || charge.gatewayDomain !== config.domain) return { received: true, ignored: true };
+    if (charge.gatewayReference && charge.gatewayReference !== gatewayReference) throw new ConflictException('Monnify notification reference mismatch');
+    await this.verifyReference(reference);
+    return { received: true };
   }
 }

@@ -291,7 +291,7 @@ export default function SettingsPage() {
       const result = await verifySubscription(context.businessId, reference);
       setBillingMessage(result.status === "SUCCEEDED" ?
         "KASSA subscription payment verified and recorded." :
-        "Paystack reports: " + result.status + ". No subscription has been activated.");
+        "Monnify reports: " + result.status + ". No subscription has been activated.");
       await refreshBilling();
     } catch (cause) {
       setBillingError(cause instanceof Error ? cause.message : "Could not verify billing payment.");
@@ -495,7 +495,7 @@ export default function SettingsPage() {
                       Next plan: {billing.scheduled.planName}{billing.scheduled.startsAt && " · Starts " + new Date(billing.scheduled.startsAt).toLocaleDateString("en-NG")}
                     </p>}
                     <p className="mt-2 text-xs text-gray-500">Manual renewal.</p>
-                    {billing.environment === "test" && <p className="mt-2 text-xs text-amber-700">No real funds will be charged.</p>}
+                    {billing.environment === "test" && <p className="mt-2 text-xs text-amber-700">Sandbox checkout: no real funds will be charged.{billing.entitlementEnvironment === "live" ? " Sandbox payments do not activate production subscriptions." : ""}</p>}
                     {!billing.configured && <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                       Subscription payments are currently unavailable.
                     </p>}
@@ -506,7 +506,7 @@ export default function SettingsPage() {
                         {billing.pending.checkoutUrl && <a href={billing.pending.checkoutUrl}
                           rel="noopener noreferrer" target="_blank"
                           className="rounded-lg border border-emerald-700 px-3 py-2 text-sm text-emerald-800">
-                          Continue Paystack checkout
+                          Continue Monnify checkout
                         </a>}
                         <button type="button" onClick={() => void confirmSubscription(billing.pending!.reference)}
                           disabled={billingBusy}

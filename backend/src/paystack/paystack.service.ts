@@ -327,10 +327,8 @@ export class PaystackService {
     }
     if (typeof event.data?.reference === 'string' &&
         /^KSB-[0-9a-f-]{36}$/i.test(event.data.reference)) {
-      // This webhook has already passed the raw-body Paystack signature check.
-      // Only a verified Paystack transaction can activate a subscription.
-      await this.subscriptions.verifyReference(event.data.reference);
-      return { received: true };
+      // New subscription billing uses Monnify. Preserve legacy records for manual reconciliation.
+      return { received: true, ignored: true };
     }
     if (!validPaystackReference(event.data?.reference)) {
       return { received: true, ignored: true };

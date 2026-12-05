@@ -129,6 +129,8 @@ model SubscriptionCharge {
   checkoutUrl      String?   @db.VarChar(512)
   status           String    @default("PENDING") @db.VarChar(20)
   gatewayDomain    String    @default("test") @db.VarChar(8)
+  gatewayProvider  String    @default("PAYSTACK") @db.VarChar(16)
+  gatewayReference String?   @db.VarChar(100)
   providerTxnId    String?   @unique @db.VarChar(80)
   confirmedAt      DateTime?
   periodStart      DateTime?
