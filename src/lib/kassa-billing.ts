@@ -13,11 +13,12 @@ export type BillingPlan = {
 };
 export type BillingCharge = {
   id: string; reference: string; planName: string; amountKobo: number;
-  durationDays: number; status: string; environment: "test" | "live";
+  durationDays: number; status: string; environment: "test" | "live"; provider?: string;
   confirmedAt: string | null; periodEnd: string | null; createdAt: string;
 };
 export type BillingStatus = {
   configured: boolean; environment: "test" | "live" | null;
+  provider?: string; entitlementEnvironment?: "test" | "live";
   currency: "NGN"; plans: BillingPlan[];
   entitlement: BillingEntitlement & { expiresAt: string | null };
   featureRestrictionsEnabled: boolean;
@@ -53,8 +54,9 @@ export async function beginSubscription(businessId: string, planCode: string) {
     reference: string; authorizationUrl: string; environment: "test" | "live";
   }>("initialize", "POST", { businessId, planCode });
   const url = new URL(result.authorizationUrl);
-  if (url.origin !== "https://checkout.paystack.com" || url.username || url.password) {
-    throw new Error("Paystack returned an unexpected checkout URL");
+  const allowed = result.environment === "test" ? ["https://sandbox.sdk.monnify.com"] : ["https://sdk.monnify.com", "https://checkout.monnify.com"];
+  if (!allowed.includes(url.origin) || url.username || url.password) {
+    throw new Error("Monnify returned an unexpected checkout URL");
   }
   return result;
 }

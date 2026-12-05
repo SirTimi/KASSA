@@ -7,7 +7,7 @@ import { hash } from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
-import { requireSubscriptionCapacity } from '../subscription/subscription-access';
+import { capacityTransaction, requireSubscriptionCapacity } from '../subscription/subscription-access';
 import {
   CreateBranchDto, CreateInvitationDto, CreateRoleDto, RegisterInvitationDto,
   UpdateStaffDto, UpdateBranchDto, UpdateRoleDto,
@@ -141,11 +141,12 @@ export class StaffBranchesService {
 
   async createBranch(userId: string, dto: CreateBranchDto) {
     await this.canManageStaff(userId, dto.businessId);
-    await requireSubscriptionCapacity(this.prisma, dto.businessId, 'branches');
     const name = tidy(dto.name);
     if (!name) throw new BadRequestException('Branch name is required');
     try {
-      return await this.prisma.branch.create({
+      return await capacityTransaction(this.prisma, async tx => {
+        await requireSubscriptionCapacity(tx, dto.businessId, 'branches');
+        return tx.branch.create({
         data: {
           businessId: dto.businessId, name,
           code: dto.code?.trim().toUpperCase() || null,
@@ -154,6 +155,7 @@ export class StaffBranchesService {
           isActive: dto.isActive ?? true,
         },
         select: { id: true, name: true, isActive: true },
+        });
       });
     } catch (error) {
       failure(error, 'A branch with this name or code already exists');
@@ -292,36 +294,33 @@ export class StaffBranchesService {
 
   async invite(userId: string, dto: CreateInvitationDto) {
     await this.canManageStaff(userId, dto.businessId);
-    await requireSubscriptionCapacity(this.prisma, dto.businessId, 'staff');
     await this.validAssignment(dto.businessId, dto.roleId, dto.branchId);
     await this.canAssignRole(userId, dto.businessId, dto.roleId);
     const email = dto.email.trim().toLowerCase();
     const name = tidy(dto.fullName);
     if (!name) throw new BadRequestException('Staff full name is required');
 
-    const member = await this.prisma.businessMembership.findFirst({
-      where: { businessId: dto.businessId, user: { email } },
-      select: { id: true },
-    });
-    if (member) throw new ConflictException('This user is already a member of the business');
-    const pending = await this.prisma.staffInvitation.findFirst({
-      where: {
-        businessId: dto.businessId, email,
-        acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() },
-      },
-      select: { id: true },
-    });
-    if (pending) throw new ConflictException('An active invitation already exists for this email');
-
     const token = randomBytes(32).toString('base64url');
-    const invitation = await this.prisma.staffInvitation.create({
-      data: {
-        businessId: dto.businessId, roleId: dto.roleId, branchId: dto.branchId,
-        email, fullName: name, message: dto.message?.trim() || null,
-        tokenHash: tokenHash(token),
-        expiresAt: new Date(Date.now() + INVITE_DAYS * 86400_000),
-      },
-      select: { id: true, expiresAt: true },
+    const invitation = await capacityTransaction(this.prisma, async tx => {
+      await requireSubscriptionCapacity(tx, dto.businessId, 'staff');
+      const member = await tx.businessMembership.findFirst({
+        where: { businessId: dto.businessId, user: { email } }, select: { id: true },
+      });
+      if (member) throw new ConflictException('This user is already a member of the business');
+      const pending = await tx.staffInvitation.findFirst({
+        where: { businessId: dto.businessId, email, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+        select: { id: true },
+      });
+      if (pending) throw new ConflictException('An active invitation already exists for this email');
+      return tx.staffInvitation.create({
+        data: {
+          businessId: dto.businessId, roleId: dto.roleId, branchId: dto.branchId,
+          email, fullName: name, message: dto.message?.trim() || null,
+          tokenHash: tokenHash(token),
+          expiresAt: new Date(Date.now() + INVITE_DAYS * 86400_000),
+        },
+        select: { id: true, expiresAt: true },
+      });
     });
     // Token is returned once to the owner. Do not store raw token in database or logs.
     // Email delivery isn't configured; the owner must copy and share the link securely.
@@ -367,7 +366,7 @@ export class StaffBranchesService {
       throw new ForbiddenException('Sign in with the exact invited email address');
     }
     try {
-      await this.prisma.$transaction(async (tx) => {
+      await capacityTransaction(this.prisma, async (tx) => {
         // Validate the current assignment again inside the same transaction.
         const [role, branch] = await Promise.all([
           tx.businessRole.findFirst({
@@ -390,6 +389,9 @@ export class StaffBranchesService {
           data: { acceptedAt: new Date() },
         });
         if (claim.count !== 1) throw new ConflictException('Invitation already used or expired');
+        // The invitation no longer counts as pending in this transaction.
+        // Check the current tier before converting its reserved seat to a member.
+        await requireSubscriptionCapacity(tx, invitation.businessId, 'staff');
         await tx.businessMembership.create({
           data: {
             businessId: invitation.businessId, userId,
@@ -411,7 +413,7 @@ export class StaffBranchesService {
     const passwordHash = await hash(dto.password, 12);
     let user: { id: string; email: string; fullName: string; phone: string | null };
     try {
-      user = await this.prisma.$transaction(async (tx) => {
+      user = await capacityTransaction(this.prisma, async (tx) => {
         const [role, branch] = await Promise.all([
           tx.businessRole.findFirst({
             where: { id: invitation.roleId, businessId: invitation.businessId },
@@ -433,6 +435,9 @@ export class StaffBranchesService {
           data: { acceptedAt: new Date() },
         });
         if (claim.count !== 1) throw new ConflictException('Invitation already used or expired');
+        // The invitation no longer counts as pending in this transaction.
+        // Check the current tier before converting its reserved seat to a member.
+        await requireSubscriptionCapacity(tx, invitation.businessId, 'staff');
         const created = await tx.user.create({
           data: {
             email: invitation.email, fullName: invitation.fullName, passwordHash,

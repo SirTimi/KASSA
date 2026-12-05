@@ -1,4 +1,5 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
+import type { Prisma } from '../generated/prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 
 export const BILLING_CYCLES = [
@@ -69,11 +70,19 @@ export function featureGatesEnabled(): boolean {
   return process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED === 'true';
 }
 
-export async function businessEntitlement(prisma: PrismaService, businessId: string) {
+export function entitlementDomain(): 'test' | 'live' {
+  // Production never grants real entitlements for sandbox or old test charges.
+  return process.env.NODE_ENV === 'production' || process.env.MONNIFY_ENVIRONMENT === 'live' ? 'live' : 'test';
+}
+
+type EntitlementStore = Pick<PrismaService, 'subscriptionCharge'>;
+type CapacityStore = Pick<PrismaService, 'subscriptionCharge' | 'branch' | 'businessMembership' | 'staffInvitation'>;
+
+export async function businessEntitlement(prisma: EntitlementStore, businessId: string) {
   const now = new Date();
   const active = await prisma.subscriptionCharge.findFirst({
     where: {
-      businessId, status: 'SUCCEEDED', periodEnd: { gt: now },
+      businessId, gatewayDomain: entitlementDomain(), status: 'SUCCEEDED', periodEnd: { gt: now },
       planCode: { in: PAID_PLAN_CODES },
       OR: [{ periodStart: null }, { periodStart: { lte: now } }],
     },
@@ -102,7 +111,7 @@ export async function requireSubscriptionFeature(
 }
 
 export async function requireSubscriptionCapacity(
-  prisma: PrismaService, businessId: string, resource: 'branches' | 'staff',
+  prisma: CapacityStore, businessId: string, resource: 'branches' | 'staff',
 ): Promise<void> {
   if (!featureGatesEnabled()) return;
   const entitlement = await businessEntitlement(prisma, businessId);
@@ -124,4 +133,18 @@ export async function requireSubscriptionCapacity(
       ' Upgrade your subscription to add more.',
     );
   }
+}
+
+/** Run count + mutation under PostgreSQL serializable isolation. Two concurrent
+ * invitations or branch additions cannot both consume the last slot. */
+export async function capacityTransaction<T>(prisma: PrismaService, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await prisma.$transaction(work, { isolationLevel: 'Serializable' });
+    } catch (cause) {
+      if ((cause as { code?: string })?.code !== 'P2034') throw cause;
+      if (attempt === 2) throw new ConflictException('Business capacity changed concurrently. Retry the request.');
+    }
+  }
+  throw new ConflictException('Business capacity changed concurrently. Retry the request.');
 }
