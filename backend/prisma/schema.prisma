@@ -54,6 +54,10 @@ model User {
   id              String               @id @default(uuid()) @db.Uuid
   email           String               @unique
   passwordHash    String
+  authVersion     Int                  @default(0)
+  resetTokenHash  String?              @unique
+  resetExpiresAt  DateTime?
+  resetIssuedAt   DateTime?
   fullName        String
   phone           String?
   isPlatformAdmin Boolean              @default(false)
@@ -65,6 +69,7 @@ model User {
   authSessions    AuthSession[]
   supportThreads SupportThread[] @relation("SupportRequester")
   supportMessages SupportMessage[] @relation("SupportAuthor")
+  disputesSubmitted SaleDispute[] @relation("DisputeRequester")
 }
 
 model AuthSession {
@@ -340,6 +345,7 @@ model Sale {
   customer   Customer?  @relation(fields: [customerId], references: [id])
   items      SaleItem[]
   payments   Payment[]
+  dispute    SaleDispute?
 
   @@index([businessId, branchId, createdAt])
 }
@@ -440,4 +446,15 @@ model Expense {
 
   @@index([businessId, spentAt])
   @@index([businessId, branchId, spentAt])
+}
+
+model SaleDispute {
+  id          String   @id @default(uuid()) @db.Uuid
+  saleId      String   @unique @db.Uuid
+  requesterId String   @db.Uuid
+  reason      String   @db.VarChar(100)
+  description String   @db.VarChar(700)
+  createdAt   DateTime @default(now())
+  sale        Sale     @relation(fields: [saleId], references: [id])
+  requester   User     @relation("DisputeRequester", fields: [requesterId], references: [id])
 }

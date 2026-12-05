@@ -25,7 +25,9 @@ function isCredentialCreation(pathname: string) {
   return pathname === "/api/auth/login" ||
     pathname === "/api/auth/register" ||
     pathname === "/api/auth/register-invite" ||
-    pathname === "/api/auth/logout";
+    pathname === "/api/auth/logout" ||
+    pathname === "/api/auth/forgot-password" ||
+    pathname === "/api/auth/reset-password";
 }
 
 export async function proxy(request: NextRequest) {
@@ -99,5 +101,6 @@ export const config = {
     "/staff-branches/:path*",
     "/staff-invite/:path*",
     "/transactions/:path*",
+    "/expenses/:path*",
   ],
 };

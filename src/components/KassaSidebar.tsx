@@ -37,6 +37,7 @@ const menuItems: MenuItem[] = [
   { name: "Reports & Analytics", href: "/reports", permission: "View reports & analytics" },
   { name: "Products & Inventory", href: "/products", permission: "Manage products & inventory" },
   { name: "Customers", href: "/customers", permission: "Manage customers" },
+  { name: "Expenses", href: "/expenses", permission: "Owner" },
   { name: "Staff & Branches", href: "/staff-branches", permission: "Manage staff & branches" },
   { name: "Settings", href: "/settings", permission: "Manage business settings" },
 ];

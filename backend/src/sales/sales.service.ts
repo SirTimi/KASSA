@@ -1,3 +1,4 @@
+import { SaleDisputeDto, DISPUTE_REASONS } from './dto/sale-dispute.dto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { saleDiscountKobo } from './sale-discount';
@@ -365,6 +366,44 @@ export class SalesService {
       await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');
     }
     return this.serialize(sale);
+  }
+
+  async getDispute(userId: string, id: string) {
+    const sale = await this.getOne(userId, id);
+    await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');
+    const dispute = await this.prisma.saleDispute.findUnique({
+      where: { saleId: id },
+      select: { id: true, saleId: true, reason: true, description: true, createdAt: true },
+    });
+    return { dispute };
+  }
+
+  async submitDispute(userId: string, id: string, dto: SaleDisputeDto) {
+    const sale = await this.getOne(userId, id);
+    await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');
+    const description = dto.description.trim();
+    if (!DISPUTE_REASONS.includes(dto.reason) || !description || description.length > 700) throw new BadRequestException('Select a reason and describe the issue in up to 700 characters');
+    if (sale.status === 'DRAFT') throw new BadRequestException('Complete checkout before reporting a transaction');
+    try {
+      return await this.prisma.$transaction(async tx => {
+        const dispute = await tx.saleDispute.create({
+          data: { saleId: id, requesterId: userId, reason: dto.reason, description },
+          select: { id: true, saleId: true, reason: true, description: true, createdAt: true },
+        });
+        const thread = await tx.supportThread.upsert({ where: { userId }, create: { userId, status: 'OPEN' }, update: { status: 'OPEN' } });
+        await tx.supportMessage.create({
+          data: { threadId: thread.id, authorId: userId, body: 'Transaction dispute: ' + sale.reference + '\nCase: ' + dispute.id + '\nReason: ' + dto.reason + '\n' + description },
+        });
+        return { dispute };
+      });
+    } catch (cause) {
+      if ((cause as { code?: string })?.code === 'P2002') {
+        const existing = await this.getDispute(userId, id);
+        if (existing.dispute && existing.dispute.reason === dto.reason && existing.dispute.description === description) return existing;
+        throw new ConflictException('A dispute already exists for this transaction. Follow up with KASSA Support.');
+      }
+      throw cause;
+    }
   }
 
   async confirmCash(userId: string, id: string, dto: ConfirmCashDto) {
