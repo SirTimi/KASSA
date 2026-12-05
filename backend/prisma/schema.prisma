@@ -54,6 +54,10 @@ model User {
   id              String               @id @default(uuid()) @db.Uuid
   email           String               @unique
   passwordHash    String
+  authVersion     Int                  @default(0)
+  resetTokenHash  String?              @unique
+  resetExpiresAt  DateTime?
+  resetIssuedAt   DateTime?
   fullName        String
   phone           String?
   isPlatformAdmin Boolean              @default(false)

@@ -20,13 +20,14 @@ export class AccessTokenGuard implements CanActivate {
     }
 
     try {
-      const payload = await this.jwt.verifyAsync<{ sub: string; scope: string }>(parts[1]);
+      const payload = await this.jwt.verifyAsync<{ sub: string; scope: string; ver?: number }>(parts[1]);
       if (payload.scope !== 'access' || !payload.sub) throw new Error('Invalid token scope');
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
-        select: { id: true, email: true },
+        select: { id: true, email: true, authVersion: true },
       });
       if (!user || (user.email.startsWith('deleted_') && user.email.endsWith('@accounts.invalid'))) throw new Error('Account is closed');
+      if ((payload.ver ?? 0) !== user.authVersion) throw new Error('Session revoked');
       request.userId = user.id;
       return true;
     } catch {
