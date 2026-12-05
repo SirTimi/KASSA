@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   SUBSCRIPTION_PLANS, SUBSCRIPTION_ENTITLEMENTS, businessEntitlement, tierForPlan,
-  requireSubscriptionFeature, requireSubscriptionCapacity,
+  requireSubscriptionFeature, requireSubscriptionCapacity, capacityTransaction,
 } = require('../src/subscription/subscription-access');
 
 test('approved catalog has twelve unique plans with exact prices in kobo and durations', () => {
@@ -116,4 +116,19 @@ test('new paid tiers exclude owner, reserve pending staff invitations and ignore
     if (old === undefined) delete process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED;
     else process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED = old;
   }
+});
+
+test('capacity mutation uses serializable transaction and retries concurrent serialization conflicts', async () => {
+  let attempts = 0, writes = 0;
+  const tx = { branch: { create: async () => { writes++; return 'new-branch'; } } };
+  const prisma = { $transaction: async (fn, options) => {
+    assert.equal(options.isolationLevel, 'Serializable');
+    attempts++;
+    if (attempts < 3) throw Object.assign(Error('serialization conflict'), { code: 'P2034' });
+    return fn(tx);
+  } };
+  assert.equal(await capacityTransaction(prisma, inner => inner.branch.create()), 'new-branch');
+  assert.equal(attempts, 3);
+  assert.equal(writes, 1);
+  await assert.rejects(capacityTransaction({ $transaction: async () => { throw Object.assign(Error('serialization conflict'), { code: 'P2034' }); } }, async () => null), { status: 409 });
 });

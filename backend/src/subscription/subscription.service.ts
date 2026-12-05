@@ -189,7 +189,7 @@ export class SubscriptionService {
     const transactionReference = data.transactionReference;
     // The merchant must bear gateway fees so the invoice principal matches the amount paid.
     // Use verified server time if the provider date format is not an unambiguous ISO timestamp.
-    const parsed = typeof data.paidOn === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(data.paidOn) ? Date.parse(data.paidOn) : NaN;
+    const parsed = typeof data.paidOn === 'string' && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(data.paidOn) ? Date.parse(data.paidOn) : NaN;
     const now = new Date();
     const paidAt = Number.isFinite(parsed) && parsed <= now.getTime() + 300000 && parsed >= charge.createdAt.getTime() - 300000 ? new Date(parsed) : now;
     await this.prisma.$transaction(async tx => {

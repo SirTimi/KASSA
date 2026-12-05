@@ -290,7 +290,7 @@ export default function SettingsPage() {
     try {
       const result = await verifySubscription(context.businessId, reference);
       setBillingMessage(result.status === "SUCCEEDED" ?
-        "KASSA subscription payment verified and recorded." :
+        (billing?.environment === "test" ? "Sandbox subscription payment verified and recorded. No real money was received." : "KASSA subscription payment verified and recorded.") :
         "Monnify reports: " + result.status + ". No subscription has been activated.");
       await refreshBilling();
     } catch (cause) {

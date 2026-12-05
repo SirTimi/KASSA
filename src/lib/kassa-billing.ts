@@ -13,7 +13,7 @@ export type BillingPlan = {
 };
 export type BillingCharge = {
   id: string; reference: string; planName: string; amountKobo: number;
-  durationDays: number; status: string; environment: "test" | "live";
+  durationDays: number; status: string; environment: "test" | "live"; provider?: string;
   confirmedAt: string | null; periodEnd: string | null; createdAt: string;
 };
 export type BillingStatus = {
