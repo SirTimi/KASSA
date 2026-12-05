@@ -41,12 +41,18 @@ export class AuthService {
 
     // The browser receives an opaque random token; the database stores only its hash.
     const refreshToken = randomBytes(32).toString('base64url');
-    await this.prisma.authSession.create({
-      data: {
-        userId: user.id,
-        tokenHash: digest(refreshToken),
-        expiresAt: new Date(Date.now() + REMEMBER_SECONDS * 1000),
-      },
+    await this.prisma.$transaction(async tx => {
+      // Acquire the user row lock before creating a remembered session. A
+      // concurrent reset either invalidates this login or deletes its session.
+      const claim = await tx.user.updateMany({ where: { id: user.id, authVersion }, data: { authVersion: { increment: 0 } } });
+      if (claim.count !== 1) throw new UnauthorizedException('Password changed; sign in again');
+      await tx.authSession.create({
+        data: {
+          userId: user.id,
+          tokenHash: digest(refreshToken),
+          expiresAt: new Date(Date.now() + REMEMBER_SECONDS * 1000),
+        },
+      });
     });
     return {
       user,
