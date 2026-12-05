@@ -92,6 +92,7 @@ export default function TransactionDetailsPage() {
                   <span>Total</span><span className="text-lg text-emerald-700">{formatNaira(sale.total)}</span>
                 </div>
               </section>
+              {sale.status !== "DRAFT" && <Link href={"/transactions/" + encodeURIComponent(sale.id) + "/dispute"} className="mr-3 inline-flex rounded-lg border border-emerald-800 px-5 py-3 text-sm font-semibold text-emerald-800">Report an issue</Link>}
               {sale.status === "PAID" ? (
                 <Link href={"/sales/receipt?saleId=" + encodeURIComponent(sale.id)}
                   className="inline-flex rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white">
