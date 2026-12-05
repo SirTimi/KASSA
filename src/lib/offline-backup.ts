@@ -194,6 +194,7 @@ export async function restoreEncryptedOfflineBackup(
       attempts: 0,
       // Never trust cloud-confirmation metadata from an imported file.
       cloudReference: undefined,
+      syncedAt: undefined,
     };
     await createOfflineSale(sale);
     known.add(entry.id);

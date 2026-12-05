@@ -118,7 +118,7 @@ export default function OfflineSalesPage() {
 
   useEffect(() => {
     let mounted = true;
-    void refreshDevice().then(active => { if (mounted && active && navigator.onLine) void syncNow(); }).catch((cause) => {
+    void refreshDevice().then(() => { if (mounted && navigator.onLine) void syncNow(); }).catch((cause) => {
       setMessage(cause instanceof Error ? cause.message : "Offline storage is unavailable.");
       setReady(true);
     });
@@ -403,7 +403,7 @@ export default function OfflineSalesPage() {
         )}
         {ready && workspace && !fresh && (
           <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-            This staff account needs an online refresh before offline access continues.
+            Refresh your catalogue before creating new offline sales. Existing queued sales can still sync when you sign in online.
           </p>
         )}
         {ready && fresh && !screenAllowed && (

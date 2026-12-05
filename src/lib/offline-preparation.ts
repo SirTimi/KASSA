@@ -34,7 +34,7 @@ export async function prepareCurrentStaffOffline(
     throw new Error("This staff account has no active branch membership.");
   }
 
-  const canSell = hasBusinessAccess(business, "Manage sales & transactions");
+  const canSell = hasBusinessAccess(business, "Manage sales");
   const canStock = hasBusinessAccess(business, "Manage products & inventory");
   const hasOfflineView = canSell || canStock ||
     hasBusinessAccess(business, "View dashboard") ||
@@ -82,6 +82,7 @@ export async function prepareCurrentStaffOffline(
 
   // Cashiers receive only checkout-safe products. Inventory staff can use the
   // stock catalogue, but cost-price and internal details are not cached.
+  const cachedAt = new Date().toISOString(); // Conservative: catalogue may be fetched while a queued sale syncs.
   const catalogue = canSell ? await listCheckoutProducts(context)
     : canStock ? await getInventoryProducts(context) : [];
 
@@ -95,7 +96,7 @@ export async function prepareCurrentStaffOffline(
     userName: identity?.fullName ?? (sameScope ? previous?.userName : undefined),
     userEmail: identity?.email ?? (sameScope ? previous?.userEmail : undefined),
     userPhone: identity?.phone ?? (sameScope ? previous?.userPhone : undefined),
-    cachedAt: new Date().toISOString(),
+    cachedAt,
     products: catalogue.map((product) => ({
       id: product.id, name: product.name, sku: product.sku,
       barcode: product.barcode, category: product.category,

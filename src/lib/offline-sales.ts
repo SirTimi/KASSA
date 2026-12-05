@@ -39,6 +39,7 @@ export type OfflineSale = {
   attempts: number;
   lastError?: string;
   cloudReference?: string;
+  syncedAt?: string;
 };
 type CipherRecord = { id: string; iv: Uint8Array; encrypted: ArrayBuffer };
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -138,11 +139,11 @@ export function offlineSectionAllowed(section: string, workspace: OfflineWorkspa
   if (!workspace || !workspace.role || !Array.isArray(workspace.permissions)) return false;
   const can = (name: string) => workspace.role === "Owner" || workspace.permissions!.includes(name);
   switch (section) {
-    case "home": return can("View dashboard") || can("Manage sales & transactions");
+    case "home": return can("View dashboard") || can("Manage sales") || can("Manage sales & transactions");
     case "new-sale":
-    case "transactions":
     case "scan":
-    case "backup": return can("Manage sales & transactions");
+    case "backup": return can("Manage sales") || can("Manage sales & transactions");
+    case "transactions": return can("View transactions") || can("Manage sales") || can("Manage sales & transactions");
     case "reports": return can("View reports & analytics");
     case "products": return can("Manage products & inventory");
     case "customers": return can("Manage customers");
@@ -224,9 +225,12 @@ async function updateSale(sale: OfflineSale): Promise<void> {
 /** Owner can retry an unchanged transaction after correcting server inventory.
  * Reuse the exact original ID; never generate a second sale for this cash. */
 export async function retryReviewedOfflineSale(id: string): Promise<void> {
-  const saved = await getRecord<OfflineSale>("sales", id);
-  if (!saved || saved.status !== "needs_attention") return;
-  await updateSale({ ...saved, status: "pending", lastError: undefined });
+  await withQueueLock(async () => {
+    const userId = await getOfflineActiveUser();
+    const saved = await getRecord<OfflineSale>("sales", id);
+    if (!saved || !userId || saved.userId !== userId || saved.status !== "needs_attention") return;
+    await updateSale({ ...saved, status: "pending", lastError: undefined });
+  });
 }
 export function nairaToKobo(amount: string): bigint {
   if (!/^(?:0|[1-9][0-9]{0,10})(?:\.[0-9]{1,2})?$/.test(amount)) {
@@ -240,21 +244,38 @@ export function koboToNaira(amount: bigint): string {
 }
 export function availableOfflineStock(product: OfflineProduct, sales: OfflineSale[], cachedAt: string): number {
   // Subtract every sale not yet reflected in the cached cloud stock. Pending
-  // sales always count; synced sales count only if recorded after cache time.
+  // sales always count; synced sales count until a later cloud catalogue fetch.
   const taken = sales.filter((sale) =>
-    sale.status !== "synced" || Date.parse(sale.recordedAt) >= Date.parse(cachedAt)).reduce((sum, sale) =>
+    sale.status !== "synced" || Date.parse(sale.syncedAt ?? sale.recordedAt) >= Date.parse(cachedAt)).reduce((sum, sale) =>
     sum + sale.lines.filter((line) => line.productId === product.id)
       .reduce((lineSum, line) => lineSum + line.quantity, 0), 0);
   return Math.max(0, product.stock - taken);
 }
 
+async function withQueueLock<T>(work: () => Promise<T>): Promise<T> {
+  // Coordinate sync and manual retry across tabs when Web Locks is available.
+  // The server's permanent request ID remains the final duplicate protection.
+  return navigator.locks ? navigator.locks.request("kassa-offline-queue", work) : work();
+}
+
 async function syncUnconfirmedSales(): Promise<void> {
   if (navigator.onLine === false) return;
-  const workspace = await getOfflineWorkspace();
-  if (!workspace || !offlineSectionAllowed("new-sale", workspace) || !workspaceFresh(workspace)) return;
-  const pending = (await listOfflineSales(workspace)).filter((sale) => sale.status === "pending" || sale.status === "syncing");
+  const queued = (await listOfflineSales()).filter(sale => sale.status === "pending" || sale.status === "syncing");
+  if (!queued.length) return;
+  // A fresh catalogue is required to record NEW sales, not to upload old ones.
+  // Verify the actual online identity, then submit only its own records. The
+  // backend rechecks permissions and expectedUserId on each upload.
+  const auth = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(20000) });
+  if (auth.status === 401) return;
+  if (!auth.ok) throw new Error("Could not verify the online session. Saved sales remain on this device.");
+  const profile: unknown = await auth.json();
+  const userId = profile && typeof profile === "object" ? (profile as { id?: unknown }).id : null;
+  if (typeof userId !== "string" || !userId) return;
+  const pending = queued.filter(sale => sale.userId === userId);
   for (const sale of pending.reverse()) {
-    if (await getOfflineActiveUser() !== sale.userId) break;
+    if (!navigator.onLine) break;
+    const latest = await getRecord<OfflineSale>("sales", sale.id);
+    if (!latest || latest.status === "synced" || latest.status === "needs_attention") continue;
     const current: OfflineSale = { ...sale, status: "syncing", attempts: sale.attempts + 1, lastError: undefined };
     await updateSale(current);
     window.dispatchEvent(new Event("kassa-offline-sync-update"));
@@ -264,17 +285,23 @@ async function syncUnconfirmedSales(): Promise<void> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           businessId: sale.businessId, branchId: sale.branchId,
-          clientRequestId: sale.id, recordedAt: sale.recordedAt,
+          clientRequestId: sale.id, recordedAt: sale.recordedAt, expectedUserId: sale.userId,
           cashReceived: true,
           items: sale.lines.map((line) => ({
             productId: line.productId, quantity: line.quantity, unitPrice: line.unitPrice,
           })),
         }),
+        signal: AbortSignal.timeout(25000),
       });
       const body: unknown = await response.json().catch(() => null);
       const details = body && typeof body === "object" ? body as Record<string, unknown> : {};
-      if (response.ok && details.status === "PAID" && typeof details.reference === "string") {
-        await updateSale({ ...current, status: "synced", cloudReference: details.reference, lastError: undefined });
+      const expectedReference = "KSO-" + sale.id.replace(/-/g, "");
+      const payments = Array.isArray(details.payments) ? details.payments : [];
+      if (response.ok && details.status === "PAID" && details.reference === expectedReference &&
+          details.businessId === sale.businessId && details.branchId === sale.branchId &&
+          typeof details.total === "string" && nairaToKobo(details.total) === nairaToKobo(sale.total) &&
+          payments.length === 1 && payments[0]?.status === "SUCCEEDED" && payments[0]?.provider === "OFFLINE_CASH") {
+        await updateSale({ ...current, status: "synced", cloudReference: expectedReference, syncedAt: new Date().toISOString(), lastError: undefined });
       } else {
         // NestJS serializes ConflictException({code,message}) inside the
         // top-level "message" property. Handle either shape reliably.
@@ -286,10 +313,11 @@ async function syncUnconfirmedSales(): Promise<void> {
         const message = typeof details.message === "string" ? details.message
           : typeof nested?.message === "string" ? nested.message
             : "Cloud sync could not complete; this sale was kept on the device.";
-        const conflict = response.status === 400 || response.status === 403 ||
-          (response.status === 409 && code !== "OFFLINE_RETRY_LATER");
+        const identityChanged = code === "OFFLINE_IDENTITY_CHANGED";
+        const conflict = response.ok || response.status === 400 || response.status === 403 ||
+          (response.status === 409 && code !== "OFFLINE_RETRY_LATER" && !identityChanged);
         await updateSale({ ...current, status: conflict ? "needs_attention" : "pending", lastError: message });
-        if (response.status === 401 || response.status >= 500) break;
+        if (identityChanged || response.status === 401 || response.status === 429 || response.status >= 500) break;
       }
     } catch {
       await updateSale({ ...current, status: "pending", lastError: "Connection interrupted. Sale remains safely on this device." });
@@ -303,6 +331,6 @@ async function syncUnconfirmedSales(): Promise<void> {
  * closed is intentionally not promised on unsupported platforms. */
 export function syncOfflineSales(): Promise<void> {
   if (syncPromise) return syncPromise;
-  syncPromise = syncUnconfirmedSales().finally(() => { syncPromise = null; });
+  syncPromise = withQueueLock(syncUnconfirmedSales).finally(() => { syncPromise = null; });
   return syncPromise;
 }

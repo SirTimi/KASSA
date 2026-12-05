@@ -72,6 +72,8 @@ export class OfflineCashLineDto extends SaleLineDto {
 }
 
 export class OfflineCashSaleDto {
+  @ApiPropertyOptional({ format: 'uuid', description: 'Original device cashier; reject if the authenticated session changed' })
+  @IsOptional() @IsUUID('4') expectedUserId?: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') businessId!: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') branchId!: string;
   @ApiProperty({ format: 'uuid', description: 'Stable UUID generated before saving the sale locally' })
