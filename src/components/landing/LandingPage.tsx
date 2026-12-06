@@ -200,9 +200,11 @@ export default function LandingPage() {
                 {features.map(({ name, icon: Icon }, i) => <button key={name} type="button" aria-pressed={activeFeature === i} onClick={() => setActiveFeature(i)} className={activeFeature === i ? styles.featureSelected : ""}><Icon size={20} strokeWidth={1.8} /><span>{name}</span></button>)}
               </div>
               <div className={styles.featureContent}>
-                <div className={styles.featureWords} aria-live="polite">
-                  <h3>{feature.headline}</h3><p>{feature.description}</p>
-                  <ul>{feature.points.map(point => <li key={point}><Check size={17} />{point}</li>)}</ul>
+                <div className={styles.featureTextPanel}>
+                  <div className={styles.featureWords} aria-live="polite">
+                    <h3>{feature.headline}</h3><p>{feature.description}</p>
+                    <ul>{feature.points.map(point => <li key={point}><Check size={17} />{point}</li>)}</ul>
+                  </div>
                 </div>
                 <div className={styles.featureVisual}>
                   <FeaturePreview index={activeFeature} />
