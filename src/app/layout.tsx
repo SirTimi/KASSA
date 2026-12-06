@@ -4,7 +4,7 @@ import OfflineAppBridge from "@/components/OfflineAppBridge";
 
 export const metadata: Metadata = {
   title: "Kassa",
-  description: "Kassa — banking & fintech dashboard",
+  description: "KASSA — sales, inventory and business management for Nigerian retailers",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
