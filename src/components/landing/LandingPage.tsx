@@ -38,7 +38,7 @@ const features = [
   { name: "Expenses", icon: Wallet, headline: "See where your money goes.", description: "Record business expenses and attach receipts. Review spending by category and period to keep your operating costs in sight.", points: ["Record and categorise expenses", "Keep supporting receipts in one place"] },
   { name: "Reports & insights", icon: ChartColumn, headline: "Make decisions with better numbers.", description: "Review recorded sales, revenue and estimated gross profit. Understand how your products and branches are performing.", points: ["Review sales by date and branch", "See estimated gross profit with recorded product costs"] },
   { name: "Staff & branches", icon: Users, headline: "Grow without losing track.", description: "Give your team the access they need, manage branches from one account and keep each location's inventory separate.", points: ["Assign staff roles and branch access", "Manage multiple locations on eligible plans"] },
-  { name: "Offline selling", icon: WifiOff, headline: "An internet outage need not stop a cash sale.", description: "On a previously prepared device, record cash sales using the saved catalogue. KASSA retries synchronisation when connectivity returns.", points: ["Save offline cash sales on the device", "Review conflicts instead of silently changing records"] },
+  { name: "Offline selling", icon: WifiOff, headline: "Keep selling, even offline.", description: "Record cash sales on a prepared device when your connection drops. KASSA retries synchronisation when you're back online.", points: ["Save cash sales on your device", "Review stock or price conflicts before syncing"] },
 ];
 
 const plans = [
@@ -112,7 +112,7 @@ function FeaturePreview({ index }: { index: number }) {
     <div className={styles.featureTable} aria-label="Illustrative KASSA workspace with sample data">
       <div className={styles.featureTableHead}><div><strong>{content.title}</strong><small>{content.subtitle}</small></div><span>Sample data</span></div>
       <table><thead><tr>{content.headings.map(h => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{content.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v}</td>)}</tr>)}</tbody>
+        <tbody>{content.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{index === 5 && j === 2 ? <span className={v === "Synced" ? styles.syncedStatus : styles.pendingStatus}><span />{v}</span> : v}</td>)}</tr>)}</tbody>
       </table>
       <div className={styles.featureTableTotal}><span>{content.bottomLabel}</span><strong>{content.bottomValue}</strong></div>
     </div>
@@ -190,20 +190,23 @@ export default function LandingPage() {
 
         <section className={styles.featureSection} id="features">
           <div className={styles.section}>
-            <div className={styles.sectionIntro}>
-              <div><p className={styles.sectionLabel}>Your daily operations</p><h2>Less busywork.<br />More time for business.</h2></div>
-              <p>From the first sale of the day to the last stock count, work with tools designed around what retailers actually do.</p>
+            <div className={styles.featureIntro}>
+              <p className={styles.sectionLabel}>Your daily operations</p>
+              <h2>Less busywork. More time for business.</h2>
+              <p>Everything you need to run your store, from checkout to stock management.</p>
             </div>
             <div className={styles.featureLayout}>
               <div className={styles.featureNav} role="group" aria-label="Explore features">
-                {features.map(({ name, icon: Icon }, i) => <button key={name} type="button" aria-pressed={activeFeature === i} onClick={() => setActiveFeature(i)} className={activeFeature === i ? styles.featureSelected : ""}><Icon size={20} strokeWidth={1.8} /><span>{name}</span><ArrowRight size={16} /></button>)}
+                {features.map(({ name, icon: Icon }, i) => <button key={name} type="button" aria-pressed={activeFeature === i} onClick={() => setActiveFeature(i)} className={activeFeature === i ? styles.featureSelected : ""}><Icon size={20} strokeWidth={1.8} /><span>{name}</span></button>)}
               </div>
               <div className={styles.featureContent}>
                 <div className={styles.featureWords} aria-live="polite">
                   <h3>{feature.headline}</h3><p>{feature.description}</p>
                   <ul>{feature.points.map(point => <li key={point}><Check size={17} />{point}</li>)}</ul>
                 </div>
-                <FeaturePreview index={activeFeature} />
+                <div className={styles.featureVisual}>
+                  <FeaturePreview index={activeFeature} />
+                </div>
               </div>
             </div>
             <p className={styles.demoCaption}>Product illustrations use sample data. Actual screens and available features depend on account permissions and plan.</p>
