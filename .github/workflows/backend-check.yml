@@ -1,30 +1,62 @@
 name: KASSA Backend Check
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
-    paths:
-      - 'backend/**'
-      - '.github/workflows/backend-check.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
+    name: backend
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: kassa_ci_only
+          POSTGRES_DB: kassa_security_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d kassa_security_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres:kassa_ci_only@127.0.0.1:5432/kassa_security_test?schema=public
+      KASSA_SECURITY_TEST_DATABASE_URL: postgresql://postgres:kassa_ci_only@127.0.0.1:5432/kassa_security_test?schema=public
+      KASSA_BILLING_LIVE_ENABLED: 'false'
+      KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED: 'false'
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      - name: Install dependencies for compile validation
-        run: npm install --no-save --package-lock=false
-      - name: Generate Prisma client, test and build
+      - name: Install exact dependencies
+        run: npm ci
+      - name: Apply all migrations to disposable PostgreSQL
+        run: npm run db:deploy
+      - name: Generate Prisma client, regression tests and compile
         run: npm run build
+      - name: Real HTTP authentication and tenant isolation tests
+        run: npm run test:security
       - name: Regression - tests must not contact configured GCS
         env:
           GCS_BUCKET_NAME: dummy-test-bucket

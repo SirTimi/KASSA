@@ -14,7 +14,8 @@ import { AccessTokenGuard } from './access-token.guard';
         }
         return {
           secret,
-          signOptions: { expiresIn: '15m' as const, issuer: 'kassa-api', audience: 'kassa-web' },
+          signOptions: { expiresIn: '15m' as const, issuer: 'kassa-api', audience: 'kassa-web', algorithm: 'HS256' as const },
+          verifyOptions: { issuer: 'kassa-api', audience: 'kassa-web', algorithms: ['HS256' as const] },
         };
       },
     }),

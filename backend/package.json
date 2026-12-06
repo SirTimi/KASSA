@@ -22,7 +22,8 @@
     "test:recovery": "node --require ts-node/register --test test/password-recovery.test.cjs",
     "test:disputes": "node --require ts-node/register --test test/sale-disputes.test.cjs",
     "test:offline-sync": "node --require ts-node/register --test test/offline-sync.test.cjs",
-    "test:monnify": "node --require ts-node/register --test test/monnify-subscriptions.test.cjs"
+    "test:monnify": "node --require ts-node/register --test test/monnify-subscriptions.test.cjs",
+    "test:security": "node --require ts-node/register --test test/security-http.test.cjs"
   },
   "dependencies": {
     "@google-cloud/storage": "^9.0.0",
