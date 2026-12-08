@@ -82,13 +82,15 @@ export default function SignUpPage() {
         <div className={styles.formContainer}>
           <div className={styles.intro}>
             <h1>Create your KASSA account</h1>
-            <p>Manage your sales, stock and team in one place. Start free and set up your business after signup.</p>
+            <p>Manage your sales, stock and team in one place. Set up your business after signup.</p>
           </div>
 
           <form className={styles.form} onSubmit={handleSubmit} aria-busy={submitting}>
             <Field label="Full name" id="fullName" name="fullName" placeholder="e.g. Ada Okafor" autoComplete="name" maxLength={120} required icon={<User size={18} strokeWidth={1.7} />} />
-            <Field label="Email address" id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} required icon={<Mail size={18} strokeWidth={1.7} />} />
-            <Field label="Phone number (optional)" id="phone" name="phone" type="tel" placeholder="+234" autoComplete="tel" maxLength={32} icon={<Phone size={18} strokeWidth={1.7} />} />
+            <div className={styles.contactRow}>
+              <Field label="Email address" id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} required icon={<Mail size={18} strokeWidth={1.7} />} />
+              <Field label="Phone number (optional)" id="phone" name="phone" type="tel" placeholder="+234" autoComplete="tel" maxLength={32} icon={<Phone size={18} strokeWidth={1.7} />} />
+            </div>
             <div className={styles.passwordRow}>
               <Field label="Password" id="password" name="password" type={showPassword ? "text" : "password"} placeholder="Create password" autoComplete="new-password" minLength={12} maxLength={72} required aria-describedby="password-hint" icon={<Lock size={18} strokeWidth={1.7} />}
                 trailing={<button type="button" className={styles.visibility} aria-label={showPassword ? "Hide password" : "Show password"} aria-controls="password" aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>} />
