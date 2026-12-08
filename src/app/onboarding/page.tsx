@@ -5,7 +5,7 @@ import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
 import Image from "next/image";
 import { useStoredString } from "@/lib/browser-state";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Building2, Check, Info, Landmark, MapPin, Plus, Store, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, Check, CreditCard, Info, Landmark, MapPin, Plus, Store, Users, X } from "lucide-react";
 import styles from "./onboarding.module.css";
 import { KassaRequestError, kassaPost } from "@/lib/kassa-client";
 import { needsEmailVerification } from "@/lib/email-verification";
@@ -18,6 +18,7 @@ const steps = [
   { label: "Store locations", short: "Branches", icon: MapPin, title: "Add your store locations", description: "Set up the branches where you sell and manage stock.", tip: "Start with your main store. Each branch has its own stock records and sales history." },
   { label: "Receiving account", short: "Bank account", icon: Landmark, title: "Add a receiving account", description: "Enter the Nigerian bank account your customers pay into, or leave it blank for now.", tip: "Payments go directly to your business. KASSA records staff-confirmed payments; it does not hold your money." },
   { label: "Your team", short: "Team", icon: Users, title: "Set up your team", description: "Save staff details now, or invite your team from the dashboard later.", tip: "Staff details saved here are drafts. No account or invitation is created until you invite them from Staff & branches." },
+  { label: "Subscription", short: "Plan", icon: CreditCard, title: "Choose your plan", description: "Choose a plan or continue free.", tip: "You can upgrade later from Settings." },
 ];
 
 function Field({ label, id, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; id: string }) {
@@ -171,7 +172,7 @@ export default function OnboardingPage() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      await kassaPost("/api/businesses/onboarding", {
+      const business = await kassaPost<{ id: string; branches: { id: string; name: string }[] }>("/api/businesses/onboarding", {
         expectedUserId: originalUser.current.id,
         businessName: businessName.trim(),
         businessType: businessType || undefined,
@@ -192,7 +193,16 @@ export default function OnboardingPage() {
         })),
       });
       try { sessionStorage.removeItem("kassa_onboarding_prefill"); } catch { /* Setup has already been saved. */ }
-      router.replace("/dashboard");
+      // The business now exists. Billing can use its real ID; do not repeat
+      // onboarding just because checkout is unavailable or interrupted.
+      try {
+        const branch = business.branches?.find(item => item.name === branches[0]?.name.trim()) ?? business.branches?.[0];
+        if (branch) {
+          localStorage.setItem("selectedBranchId", branch.id);
+          localStorage.setItem("selectedBranch", branch.name);
+        }
+      } catch { /* The subscription page validates the business independently. */ }
+      router.replace("/onboarding/subscription?businessId=" + encodeURIComponent(business.id));
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Unable to save your business.";
       if (cause instanceof KassaRequestError && cause.status === 401) {
@@ -226,7 +236,7 @@ export default function OnboardingPage() {
         <div className={styles.sideIntro}>
           <p className={styles.eyebrow}>YOUR WORKSPACE</p>
           <h2>Build a better way<br />to run your store.</h2>
-          <p>Four simple steps to get your business ready.</p>
+          <p>Set up your business, then choose a plan that fits.</p>
         </div>
         <ol className={styles.sideSteps} aria-label="Setup progress">
           {steps.map(({ label, icon: Icon }, index) => {
@@ -248,7 +258,7 @@ export default function OnboardingPage() {
           <span className={styles.setupLabel}>Business setup</span>
           <span className={styles.progressLabel}>Step {step} of {steps.length}</span>
         </header>
-        <div className={styles.progressTrack} role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={4} aria-valuenow={step}>
+        <div className={styles.progressTrack} role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={step}>
           {steps.map((item, index) => <span key={item.label} className={index < step ? styles.progressFilled : ""} />)}
         </div>
         <div className={styles.mobileSteps} aria-hidden="true">{steps.map((item, index) => <span key={item.label} className={index + 1 === step ? styles.mobileCurrent : ""}>{item.short}</span>)}</div>
@@ -323,9 +333,9 @@ export default function OnboardingPage() {
             {error && <p role="alert" className={styles.error}>{error}</p>}
             <div className={styles.actions}>
               <button type="button" className={styles.back} disabled={step === 1 || submitting} onClick={() => { setError(""); setStep(value => Math.max(1, value - 1)); window.scrollTo({ top: 0 }); }}><ArrowLeft size={17} /> Back</button>
-              <button type="submit" className={styles.primary} disabled={submitting || sessionState !== "ready"}>{submitting ? "Saving business…" : step === 4 ? "Finish setup" : "Continue"} {!submitting && <ArrowRight size={18} />}</button>
+              <button type="submit" className={styles.primary} disabled={submitting || sessionState !== "ready"}>{submitting ? "Saving business…" : step === 4 ? "Continue to plans" : "Continue"} {!submitting && <ArrowRight size={18} />}</button>
             </div>
-            <p className={styles.saveNote}>{step === 4 ? "Your business is created when you finish setup." : "You can go back and edit these details before finishing."}</p>
+            <p className={styles.saveNote}>{step === 4 ? "Your business will be saved before you choose a subscription." : "You can go back and edit these details before finishing."}</p>
           </form>
         </div>
       </section>
