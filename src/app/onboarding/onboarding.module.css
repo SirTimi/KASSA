@@ -113,3 +113,14 @@
   .primary { flex: 1; min-width: 0; }
   .actions { gap: 10px; }
 }
+
+.sessionNotice { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 20px; padding: 16px; background: #edf5ee; color: #315743; border: 1px solid #d5e5d9; border-radius: 9px; font-size: 14px; line-height: 1.55; }
+.sessionNotice > svg { flex-shrink: 0; margin-top: 2px; }
+.sessionNotice > div { min-width: 0; }
+.sessionNotice strong { color: #08402f; font-weight: 650; }
+.sessionNotice p { margin: 6px 0 0; }
+.sessionEmail { font-weight: 600; overflow-wrap: anywhere; }
+.sessionActions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
+.sessionActions .back { min-height: 40px; padding: 8px 12px; }
+.sessionLink { display: inline-flex; align-items: center; gap: 6px; color: var(--green); font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.sessionLink:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }

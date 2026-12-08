@@ -1,3 +1,10 @@
+export class KassaRequestError extends Error {
+  constructor(message: string, public readonly status: number, public readonly code?: string) {
+    super(message);
+    this.name = "KassaRequestError";
+  }
+}
+
 export async function kassaPost<T>(path: string, payload: unknown): Promise<T> {
   let response: Response;
   try {
@@ -15,12 +22,14 @@ export async function kassaPost<T>(path: string, payload: unknown): Promise<T> {
     const message = result && typeof result === "object" && "message" in result
       ? (result as { message: unknown }).message
       : null;
-    throw new Error(
+    const code = result && typeof result === "object" && "code" in result && typeof result.code === "string" ? result.code : undefined;
+    throw new KassaRequestError(
       typeof message === "string"
         ? message
         : Array.isArray(message)
           ? message.filter((m): m is string => typeof m === "string").join(". ")
           : "Request failed. Please try again.",
+      response.status, code,
     );
   }
   return result as T;
