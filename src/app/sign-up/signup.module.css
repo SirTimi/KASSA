@@ -1,0 +1,141 @@
+.page {
+  --green: #0f6e56;
+  --dark: #08402f;
+  --ink: #14251f;
+  --muted: #59665f;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  background: #fff;
+  color: var(--ink);
+}
+.formSide {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 28px clamp(28px,4.2vw,72px) 20px;
+}
+.header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--dark); font-size: 22px; font-weight: 800; letter-spacing: -.035em; }
+.brand img { display: block; }
+.back { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.back:hover { color: var(--green); }
+.formContainer { width: 100%; max-width: 490px; margin: auto; padding: 38px 0; }
+.intro { margin-bottom: 27px; }
+.intro h1 { margin: 0 0 10px; font-size: clamp(28px,2.65vw,38px); line-height: 1.15; font-weight: 720; letter-spacing: -.04em; }
+.intro p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; max-width: 440px; }
+.form { display: flex; flex-direction: column; gap: 17px; }
+.field { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.field label { color: var(--ink); font-size: 14px; font-weight: 600; }
+.inputWrap { position: relative; min-width: 0; }
+.inputWrap input { width: 100%; min-height: 49px; border: 1px solid #d7dfd9; border-radius: 8px; padding: 12px 13px 12px 42px; font-size: 16px; line-height: 1.4; background: #fff; color: var(--ink); outline: none; transition: border-color .15s, box-shadow .15s; }
+.inputWrap input::placeholder { color: #89948d; font-size: 14px; }
+.inputWrap input:focus { border-color: var(--green); box-shadow: 0 0 0 3px #0f6e5615; }
+.inputWrap input.withTrailing { padding-right: 46px; }
+.inputIcon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); display: flex; color: #68766e; pointer-events: none; }
+.visibility { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 40px; height: 42px; color: #68766e; background: none; border: 0; cursor: pointer; border-radius: 6px; }
+.visibility:hover { color: var(--green); }
+.contactRow, .passwordRow { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.contactRow { grid-template-columns: minmax(0,1fr); gap: 17px; }
+.hint { margin: -9px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.consent { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.consent input { width: 17px; height: 17px; margin: 2px 0 0; flex-shrink: 0; accent-color: var(--green); }
+.consent a, .signIn a { color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.submit { display: flex; justify-content: center; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 13px 18px; border-radius: 8px; border: 0; background: var(--dark); color: #fff; font-size: 15px; font-weight: 650; cursor: pointer; transition: background .15s; }
+.submit:hover { background: var(--green); }
+.submit:disabled { opacity: .65; cursor: not-allowed; }
+.signIn { text-align: center; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.error { border-left: 3px solid #a32d2d; padding: 10px 12px; margin: 0; color: #942828; background: #fff6f5; font-size: 14px; }
+.footer { color: var(--muted); font-size: 12px; text-align: center; padding-top: 6px; }
+.photoSide { position: relative; isolation: isolate; min-width: 0; overflow: hidden; background: var(--dark); }
+.photo { object-fit: cover; object-position: 24% center; z-index: -2; }
+.photoShade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg,rgba(4,29,20,.04) 20%,rgba(4,29,20,.25) 45%,rgba(4,29,20,.90) 100%); }
+.photoCopy { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; padding: 44px clamp(32px,4.2vw,70px); color: white; }
+.accent { width: 44px; height: 4px; background: #8ed2a5; border-radius: 2px; margin-bottom: 18px; }
+.photoCopy h2 { margin: 0; font-size: clamp(30px,3.15vw,48px); font-weight: 700; line-height: 1.12; letter-spacing: -.035em; max-width: 560px; }
+.photoCopy ul { display: flex; flex-wrap: wrap; flex-direction: column; gap: 12px; margin: 24px 0 0; padding: 0; list-style: none; }
+.photoCopy li { display: flex; align-items: center; gap: 11px; font-size: 15px; line-height: 1.5; color: #f0f8f2; }
+.photoCopy li svg { color: #a8e2bd; flex-shrink: 0; }
+.page a:focus-visible, .page button:focus-visible, .page input[type="checkbox"]:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
+
+@media (max-width: 1100px) and (min-width: 900px) {
+  .formSide { padding-inline: 28px; }
+  .passwordRow { grid-template-columns: 1fr; gap: 14px; }
+  .contactRow { gap: 14px; }
+}
+/* Keep the complete signup flow visible on typical laptop viewports.
+   Use a minimum height, not a fixed height, so errors, zoom and short
+   screens can still scroll instead of clipping form controls. */
+@media (min-width: 900px) {
+  .formSide { padding: 18px clamp(24px,4vw,56px) 14px; }
+  .brand { font-size: 20px; }
+  .brand img { width: 32px; height: 32px; }
+  .formContainer { max-width: 460px; padding: 24px 0; }
+  .intro { margin-bottom: 24px; }
+  .intro h1 { font-size: clamp(25px,2.25vw,32px); margin-bottom: 9px; }
+  .intro p { font-size: 14px; line-height: 1.5; }
+  .form { gap: 15px; }
+  .field { gap: 6px; }
+  .field label { font-size: 13px; line-height: 1.4; }
+  .inputWrap input { min-height: 44px; padding-block: 10px; font-size: 14px; line-height: 1.4; }
+  .inputWrap input::placeholder { font-size: 13px; }
+  .visibility { height: 38px; }
+  .hint { margin-top: -8px; }
+  .consent { font-size: 12px; line-height: 1.5; margin-top: 2px; }
+  .submit { min-height: 46px; padding-block: 10px; font-size: 14px; }
+  .signIn { font-size: 13px; line-height: 1.45; }
+  .footer { padding-top: 0; }
+  .photoSide { min-height: 0; }
+  .photoCopy { position: absolute; inset: 0; min-height: 0; padding: 30px clamp(28px,3.5vw,52px); }
+  .photoCopy h2 { font-size: clamp(28px,2.75vw,40px); }
+  .photoCopy ul { gap: 9px; margin-top: 16px; }
+  .photoCopy li { font-size: 14px; }
+  .accent { margin-bottom: 12px; }
+}
+@media (min-width: 1101px) {
+  .contactRow { grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); gap: 14px; }
+}
+@media (min-width: 900px) and (max-height: 740px) {
+  .formSide { padding-block: 12px 10px; }
+  .formContainer { max-width: 450px; padding: 16px 0; }
+  .intro { margin-bottom: 19px; }
+  .intro h1 { font-size: clamp(24px,2.1vw,29px); margin-bottom: 8px; }
+  .intro p { font-size: 13px; line-height: 1.5; }
+  .form { gap: 12px; }
+  .field { gap: 5px; }
+  .inputWrap input { min-height: 41px; padding-block: 9px; }
+  .visibility { height: 38px; }
+  .passwordRow { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+  .hint { margin-top: -6px; }
+  .submit { min-height: 44px; padding-block: 9px; }
+  .photoCopy { padding-block: 24px; }
+  .photoCopy h2 { font-size: clamp(26px,2.5vw,35px); }
+  .photoCopy ul { gap: 7px; margin-top: 12px; }
+}
+@media (max-width: 899px) {
+  .page { grid-template-columns: minmax(0,1fr); }
+  .photoSide { display: none; }
+  .formSide { padding: 22px max(24px,env(safe-area-inset-left)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left)); }
+  .formContainer { max-width: 480px; padding: 36px 0; }
+  .intro h1 { font-size: 32px; }
+  .footer { padding-top: 0; }
+}
+@media (max-width: 520px) {
+  .formSide { padding: 20px 22px max(20px,env(safe-area-inset-bottom)); }
+  .brand { font-size: 20px; }
+  .brand img { width: 34px; height: 34px; }
+  .back { font-size: 12px; gap: 5px; }
+  .formContainer { margin: 0 auto; padding: 30px 0; }
+  .intro { margin-bottom: 24px; }
+  .intro h1 { font-size: 30px; max-width: 320px; }
+  .intro p { font-size: 14px; }
+  .form { gap: 16px; }
+  .contactRow, .passwordRow { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .inputWrap input { min-height: 50px; }
+  .submit { min-height: 52px; }
+  .footer { margin-top: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page * { transition: none !important; }
+}
