@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { needsEmailVerification } from "@/lib/email-verification";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
 import Image from "next/image";
 import { useStoredString } from "@/lib/browser-state";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, Check, Info, Landmark, MapPin, Plus, Store, Users, X } from "lucide-react";
 import styles from "./onboarding.module.css";
-import { kassaPost } from "@/lib/kassa-client";
+import { KassaRequestError, kassaPost } from "@/lib/kassa-client";
+import { needsEmailVerification } from "@/lib/email-verification";
 
 type StaffMember = { fullName: string; role: string; phone: string };
 type Branch = { name: string; address: string; phone: string };
@@ -45,16 +45,46 @@ export default function OnboardingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
-  const current = steps[step - 1];
-  const StepIcon = current.icon;
+  const originalUser = useRef<{ id: string; email: string } | null>(null);
+  const [sessionState, setSessionState] = useState<"checking" | "ready" | "expired" | "different" | "unavailable" | "verification">("checking");
+  const [accountEmail, setAccountEmail] = useState("");
+  const checkSequence = useRef(0);
+
+  const checkSession = useCallback(async () => {
+    const sequence = ++checkSequence.current;
+    setSessionState("checking");
+    try {
+      const response = await fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" });
+      if (sequence !== checkSequence.current) return;
+      if (response.status === 401) { setSessionState("expired"); return; }
+      if (!response.ok) { setSessionState("unavailable"); return; }
+      const profile: unknown = await response.json();
+      if (sequence !== checkSequence.current) return;
+      if (!profile || typeof profile !== "object" || !("id" in profile) || typeof profile.id !== "string" ||
+          !("email" in profile) || typeof profile.email !== "string") {
+        setSessionState("unavailable");
+        return;
+      }
+      if (originalUser.current && originalUser.current.id !== profile.id) {
+        setSessionState("different");
+        return;
+      }
+      originalUser.current = { id: profile.id, email: profile.email };
+      setAccountEmail(profile.email);
+      if (needsEmailVerification(profile)) { setSessionState("verification"); return; }
+      setSessionState("ready");
+      setError("");
+    } catch {
+      if (sequence === checkSequence.current) setSessionState("unavailable");
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    void fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }).then(async response => {
-      if (response.ok && active && needsEmailVerification(await response.json())) router.replace("/verify-email?send=1");
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [router]);
+    void checkSession();
+    return () => { checkSequence.current++; };
+  }, [checkSession]);
+  const current = steps[step - 1];
+  const StepIcon = current.icon;
 
   // Step 1
   const rawPrefill = useStoredString("session", "kassa_onboarding_prefill");
@@ -128,7 +158,7 @@ export default function OnboardingPage() {
   };
 
   const handleFinish = async () => {
-    if (inFlight.current) return;
+    if (inFlight.current || sessionState !== "ready" || !originalUser.current) return;
     if (!businessName.trim() || branches.some((branch) => !branch.name.trim())) {
       setError("Complete your business and branch details before finishing.");
       return;
@@ -142,6 +172,7 @@ export default function OnboardingPage() {
     setSubmitting(true);
     try {
       await kassaPost("/api/businesses/onboarding", {
+        expectedUserId: originalUser.current.id,
         businessName: businessName.trim(),
         businessType: businessType || undefined,
         registeredName: registeredName.trim() || undefined,
@@ -164,8 +195,18 @@ export default function OnboardingPage() {
       router.replace("/dashboard");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Unable to save your business.";
-      setError(message);
-      if (message.toLowerCase().includes("sign in")) router.replace("/login");
+      if (cause instanceof KassaRequestError && cause.status === 401) {
+        setSessionState("expired");
+        setError("");
+      } else if (cause instanceof KassaRequestError && cause.status === 403 && cause.code === "EMAIL_VERIFICATION_REQUIRED") {
+        setSessionState("verification");
+        setError("");
+      } else if (cause instanceof KassaRequestError && cause.status === 409 && cause.code === "ONBOARDING_ACCOUNT_CHANGED") {
+        setSessionState("different");
+        setError("");
+      } else {
+        setError(message);
+      }
       inFlight.current = false;
       setSubmitting(false);
     }
@@ -173,6 +214,7 @@ export default function OnboardingPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sessionState !== "ready") return;
     if (step < 4) handleContinue();
     else void handleFinish();
   }
@@ -218,7 +260,22 @@ export default function OnboardingPage() {
           </div>
 
           <form onSubmit={handleSubmit} aria-busy={submitting} className={styles.form}>
-            <fieldset disabled={submitting} className={styles.fields}>
+            {sessionState !== "ready" && (
+              <div className={styles.sessionNotice} role="status">
+                <Info size={20} />
+                <div>
+                  <strong>{sessionState === "checking" ? "Checking your session…" : sessionState === "expired" ? "Your session has expired." : sessionState === "different" ? "A different account is signed in." : sessionState === "verification" ? "Verify your email to continue." : "Could not check your session."}</strong>
+                  <p>{sessionState === "checking" ? "Please wait while we check your account." : sessionState === "unavailable" ? "Your details are still here. Check your connection and try again." : sessionState === "verification" ? "Complete verification in a new tab, then return here and check your session. Your entered details will remain in this tab." : "Keep this page open. Sign in to the same account in a new tab, return here and check your session. Your entered details will remain in this tab."}</p>
+                  {accountEmail && (sessionState === "expired" || sessionState === "different" || sessionState === "verification") && <p className={styles.sessionEmail}>{accountEmail}</p>}
+                  {sessionState !== "checking" && <div className={styles.sessionActions}>
+                    {(sessionState === "expired" || sessionState === "different") && <a href="/login" target="_blank" rel="noopener noreferrer" className={styles.sessionLink}>Sign in in a new tab <ArrowRight size={15} /></a>}
+                    {sessionState === "verification" && <a href="/verify-email?send=1" target="_blank" rel="noopener noreferrer" className={styles.sessionLink}>Verify email in a new tab <ArrowRight size={15} /></a>}
+                    <button type="button" className={styles.back} onClick={() => void checkSession()}>Check session</button>
+                  </div>}
+                </div>
+              </div>
+            )}
+            <fieldset disabled={submitting || sessionState !== "ready"} className={styles.fields}>
               {step === 1 && <>
                 <Field id="businessName" label="Business name" value={businessName} onChange={event => setBusinessName(event.target.value)} placeholder="e.g. Adebola Pharmacy" maxLength={150} autoComplete="organization" required />
                 <Select id="businessType" label="Business type (optional)" value={businessType} onChange={setBusinessType}>
@@ -266,7 +323,7 @@ export default function OnboardingPage() {
             {error && <p role="alert" className={styles.error}>{error}</p>}
             <div className={styles.actions}>
               <button type="button" className={styles.back} disabled={step === 1 || submitting} onClick={() => { setError(""); setStep(value => Math.max(1, value - 1)); window.scrollTo({ top: 0 }); }}><ArrowLeft size={17} /> Back</button>
-              <button type="submit" className={styles.primary} disabled={submitting}>{submitting ? "Saving business…" : step === 4 ? "Finish setup" : "Continue"} {!submitting && <ArrowRight size={18} />}</button>
+              <button type="submit" className={styles.primary} disabled={submitting || sessionState !== "ready"}>{submitting ? "Saving business…" : step === 4 ? "Finish setup" : "Continue"} {!submitting && <ArrowRight size={18} />}</button>
             </div>
             <p className={styles.saveNote}>{step === 4 ? "Your business is created when you finish setup." : "You can go back and edit these details before finishing."}</p>
           </form>
