@@ -15,8 +15,9 @@ process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = randomBytes(48).toString('hex');
 process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED = 'false';
 process.env.KASSA_BILLING_LIVE_ENABLED = 'false';
+process.env.KASSA_EMAIL_VERIFICATION_ENABLED = 'false';
 process.env.MONNIFY_ENVIRONMENT = 'sandbox';
-for (const key of ['MONNIFY_API_KEY', 'MONNIFY_SECRET_KEY', 'MONNIFY_CONTRACT_CODE', 'PAYSTACK_SECRET_KEY', 'PAYSTACK_WEBHOOK_SECRET', 'RESEND_API_KEY', 'GCS_BUCKET_NAME']) process.env[key] = '';
+for (const key of ['MONNIFY_API_KEY', 'MONNIFY_SECRET_KEY', 'MONNIFY_CONTRACT_CODE', 'PAYSTACK_SECRET_KEY', 'PAYSTACK_WEBHOOK_SECRET', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM', 'GCS_BUCKET_NAME']) process.env[key] = '';
 
 require('reflect-metadata');
 const { NestFactory } = require('@nestjs/core');

@@ -58,6 +58,14 @@ model User {
   resetTokenHash  String?              @unique
   resetExpiresAt  DateTime?
   resetIssuedAt   DateTime?
+  emailVerificationRequired Boolean @default(false)
+  emailVerifiedAt DateTime?
+  emailCodeHash String?
+  emailCodeIssuedAt DateTime?
+  emailCodeExpiresAt DateTime?
+  emailCodeAttempts Int @default(0)
+  emailCodeWindowAt DateTime?
+  emailCodeSends Int @default(0)
   fullName        String
   phone           String?
   isPlatformAdmin Boolean              @default(false)

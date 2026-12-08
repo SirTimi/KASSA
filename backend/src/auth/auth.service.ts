@@ -10,6 +10,7 @@ import { DeleteAccountDto } from './dto/delete-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-recovery.dto';
 import { recoveryConfig, sendRecoveryEmail } from './recovery-email';
+import { requiresEmailVerification, verificationEnabled, sendEmailCode, verifyEmailCode } from './email-verification';
 
 const ACCESS_TOKEN_SECONDS = 15 * 60;
 const REMEMBER_DAYS = 30;
@@ -74,10 +75,11 @@ export class AuthService {
           passwordHash,
           fullName: dto.fullName.trim(),
           phone: dto.phone?.trim() || null,
+          emailVerificationRequired: true,
         },
         select: { id: true, email: true, fullName: true, phone: true },
       });
-      return this.resultFor(user);
+      return { ...await this.resultFor(user), emailVerificationRequired: verificationEnabled() };
     } catch (error: unknown) {
       if ((error as { code?: string })?.code === 'P2002') {
         throw new ConflictException('An account with this email already exists');
@@ -238,12 +240,16 @@ export class AuthService {
     return { message: 'Password reset successfully. Sign in with your new password.' };
   }
 
+  async sendEmailCode(id: string) { return sendEmailCode(this.prisma, id); }
+
+  async verifyEmailCode(id: string, code: string) { return verifyEmailCode(this.prisma, id, code); }
+
   async getProfile(id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, fullName: true, phone: true, createdAt: true },
+      select: { id: true, email: true, fullName: true, phone: true, createdAt: true, emailVerificationRequired: true, emailVerifiedAt: true },
     });
     if (!user) throw new UnauthorizedException();
-    return user;
+    return { ...user, emailVerificationRequired: requiresEmailVerification(user) };
   }
 }

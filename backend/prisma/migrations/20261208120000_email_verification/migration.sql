@@ -1,0 +1,9 @@
+ALTER TABLE "User"
+ADD COLUMN "emailVerificationRequired" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "emailVerifiedAt" TIMESTAMP(3),
+ADD COLUMN "emailCodeHash" TEXT,
+ADD COLUMN "emailCodeIssuedAt" TIMESTAMP(3),
+ADD COLUMN "emailCodeExpiresAt" TIMESTAMP(3),
+ADD COLUMN "emailCodeAttempts" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "emailCodeWindowAt" TIMESTAMP(3),
+ADD COLUMN "emailCodeSends" INTEGER NOT NULL DEFAULT 0;

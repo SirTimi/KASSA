@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Post, Req, SetMetadata, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AccessTokenGuard, type AuthenticatedRequest } from './access-token.guard';
@@ -9,8 +9,11 @@ import { RegisterDto } from './dto/register.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-recovery.dto';
+import { VerifyEmailDto } from './dto/email-verification.dto';
+import { ALLOW_UNVERIFIED_EMAIL } from './email-verification';
 
 @ApiTags('Authentication')
+@SetMetadata(ALLOW_UNVERIFIED_EMAIL, true)
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
@@ -76,6 +79,22 @@ export class AuthController {
   })
   deleteAccount(@Req() req: AuthenticatedRequest, @Body() dto: DeleteAccountDto) {
     return this.auth.deleteAccount(req.userId, dto);
+  }
+
+  @Post('send-email-code')
+  @HttpCode(200)
+  @UseGuards(AccessTokenGuard)
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  sendEmailCode(@Req() req: AuthenticatedRequest) {
+    return this.auth.sendEmailCode(req.userId);
+  }
+
+  @Post('verify-email')
+  @HttpCode(200)
+  @UseGuards(AccessTokenGuard)
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  verifyEmail(@Req() req: AuthenticatedRequest, @Body() dto: VerifyEmailDto) {
+    return this.auth.verifyEmailCode(req.userId, dto.code);
   }
 
   @Get('me')

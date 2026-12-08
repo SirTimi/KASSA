@@ -5,6 +5,9 @@ const { compare } = require('bcryptjs');
 const { AuthService } = require('../src/auth/auth.service');
 const { AccessTokenGuard } = require('../src/auth/access-token.guard');
 const { recoveryConfig } = require('../src/auth/recovery-email');
+const smtp = require('../src/auth/smtp-email');
+const envKeys = ['SMTP_HOST','SMTP_PORT','SMTP_USER','SMTP_PASSWORD','SMTP_FROM','PASSWORD_RESET_ORIGIN'];
+function configure() { Object.assign(process.env, { SMTP_HOST:'mail.example.com',SMTP_PORT:'465',SMTP_USER:'no-reply@example.com',SMTP_PASSWORD:'mock-password',SMTP_FROM:'no-reply@example.com',PASSWORD_RESET_ORIGIN:'https://example.com' }); }
 
 const token = 'a'.repeat(43);
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -27,30 +30,26 @@ function fixture(options = {}) {
 test('recovery uses a trusted origin and fails closed when configuration is absent', () => {
   const old = { ...process.env };
   try {
-    delete process.env.RESEND_API_KEY;
+    delete process.env.SMTP_PASSWORD;
     assert.throws(() => recoveryConfig(), { status: 503 });
-    process.env.RESEND_API_KEY = 'mock-key';
-    process.env.PASSWORD_RESET_FROM = 'KASSA <no-reply@example.com>';
-    process.env.PASSWORD_RESET_ORIGIN = 'https://example.com';
+    configure();
     assert.equal(recoveryConfig().origin, 'https://example.com');
     process.env.PASSWORD_RESET_ORIGIN = 'https://example.com/evil';
     assert.throws(() => recoveryConfig(), { status: 503 });
   } finally {
-    for (const key of ['RESEND_API_KEY', 'PASSWORD_RESET_FROM', 'PASSWORD_RESET_ORIGIN']) {
+    for (const key of envKeys) {
       if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key];
     }
   }
 });
 
 test('reset request stores only a token hash and does not disclose account existence', async () => {
-  const oldFetch = global.fetch;
+  const originalSend = smtp.sendSmtpEmail;
   const old = { ...process.env };
   try {
-    process.env.RESEND_API_KEY = 'mock-key';
-    process.env.PASSWORD_RESET_FROM = 'KASSA <no-reply@example.com>';
-    process.env.PASSWORD_RESET_ORIGIN = 'https://example.com';
+    configure();
     let sent;
-    global.fetch = async (url, options) => { assert.equal(url, 'https://api.resend.com/emails'); sent = JSON.parse(options.body); return { ok: true }; };
+    smtp.sendSmtpEmail = async (config, to, subject, text) => { assert.equal(config.host, 'mail.example.com'); assert.equal(to, 'owner@example.com'); sent = { text }; };
     const f = fixture();
     const result = await f.service.forgotPassword({ email: 'OWNER@example.com' });
     const secret = sent.text.match(/#token=([A-Za-z0-9_-]{43})/)[1];
@@ -60,8 +59,8 @@ test('reset request stores only a token hash and does not disclose account exist
     const unknown = await fixture({ missing: true }).service.forgotPassword({ email: 'unknown@example.com' });
     assert.deepEqual(result, unknown);
   } finally {
-    global.fetch = oldFetch;
-    for (const key of ['RESEND_API_KEY', 'PASSWORD_RESET_FROM', 'PASSWORD_RESET_ORIGIN']) {
+    smtp.sendSmtpEmail = originalSend;
+    for (const key of envKeys) {
       if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key];
     }
   }

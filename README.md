@@ -47,7 +47,7 @@ Web: http://localhost:3000. API: http://localhost:3001/api/v1. Local Swagger: ht
 
 ## Validate before merging
 
-Run npm run build in backend/ (61 existing mocked regression tests and Nest compilation) and at the repository root (web production build). Run the dedicated HTTP security suite with a disposable local PostgreSQL database as described in backend/README.md. GitHub Actions runs these checks for PRs targeting main and pushes to main, with a temporary PostgreSQL service for the security tests.
+Run npm run build in backend/ (regression tests and Nest compilation) and at the repository root (web production build). Run the dedicated HTTP security suite with a disposable local PostgreSQL database as described in backend/README.md. GitHub Actions runs these checks for PRs targeting main and pushes to main, with a temporary PostgreSQL service for the security tests.
 
 No production secrets are required in GitHub Actions. In repository settings, require the backend and web checks to pass before merging to main where branch protection is available.
 
@@ -57,6 +57,6 @@ Production uses Google Cloud Run (kassa-api and kassa-web), Artifact Registry, C
 
 The trigger and service configuration are managed in Google Cloud, outside Git. Keep one production release in flight at a time; do not merge another deployment while the previous one is active. Confirm build status and live health after merge. GitHub CI is not a substitute for production smoke tests.
 
-See [subscription billing setup](backend/SUBSCRIPTION_BILLING_SETUP.md) for Monnify. Configure Resend separately for password recovery. Live billing and subscription feature gates must remain off until approved sandbox, live payment and entitlement validation. No merchant payment gateway, wallets or settlement processing.
+See [subscription billing setup](backend/SUBSCRIPTION_BILLING_SETUP.md) for Monnify. Configure [cPanel SMTP](backend/EMAIL_SETUP.md) for password recovery and email verification. Live billing and subscription feature gates must remain off until approved sandbox, live payment and entitlement validation. No merchant payment gateway, wallets or settlement processing.
 
 Never commit .env files, database URLs, JWT secrets, payment API keys or signing keys.
