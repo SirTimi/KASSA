@@ -56,11 +56,12 @@ export default function SignUpPage() {
     setSubmitting(true);
     setError("");
     try {
-      await kassaPost("/api/auth/register", { fullName, email, phone: phone || undefined, password });
+      const registration = await kassaPost<{ emailVerificationRequired?: boolean }>("/api/auth/register", { fullName, email, phone: phone || undefined, password });
       // Business details are collected by onboarding. Never reuse a previous
       // account's draft business information on this device.
       try { sessionStorage.removeItem("kassa_onboarding_prefill"); } catch { /* Storage may be unavailable. */ }
-      router.replace("/onboarding");
+      if (registration.emailVerificationRequired) window.location.replace("/verify-email?send=1");
+      else router.replace("/onboarding");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Registration failed. Please try again.");
       inFlight.current = false;

@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { needsEmailVerification } from "@/lib/email-verification";
 import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
 import Image from "next/image";
 import { useStoredString } from "@/lib/browser-state";
@@ -46,6 +47,14 @@ export default function OnboardingPage() {
   const inFlight = useRef(false);
   const current = steps[step - 1];
   const StepIcon = current.icon;
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }).then(async response => {
+      if (response.ok && active && needsEmailVerification(await response.json())) router.replace("/verify-email?send=1");
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [router]);
 
   // Step 1
   const rawPrefill = useStoredString("session", "kassa_onboarding_prefill");

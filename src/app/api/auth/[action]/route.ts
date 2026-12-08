@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  REMEMBER_COOKIE, SESSION_COOKIE, forwardToBackend, upstreamError, validateJsonRequest,
+  REMEMBER_COOKIE, SESSION_COOKIE, forwardToBackend, upstreamError, validateJsonRequest, sessionToken, unauthorized,
 } from "@/lib/kassa-server";
 
 type RouteContext = { params: Promise<{ action: string }> };
 
 export async function POST(request: NextRequest, { params }: RouteContext) {
   const { action } = await params;
-  if (!["register", "login", "register-invite", "forgot-password", "reset-password"].includes(action)) {
+  if (!["register", "login", "register-invite", "forgot-password", "reset-password", "send-email-code", "verify-email"].includes(action)) {
     return NextResponse.json({ message: "Not found" }, { status: 404 });
   }
   const invalid = validateJsonRequest(request);
@@ -21,6 +21,12 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   }
 
   try {
+    if (action === "send-email-code" || action === "verify-email") {
+      const token = sessionToken(request);
+      if (!token) return unauthorized();
+      const { status, body } = await forwardToBackend("/auth/" + action, { method: "POST", token, body: input });
+      return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+    }
     const backendPath = action === "register-invite"
       ? "/staff-branches/invitations/register" : "/auth/" + action;
     const { status, body } = await forwardToBackend(backendPath, { method: "POST", body: input });
