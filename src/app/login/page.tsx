@@ -1,17 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
-import Logo from "@/components/logo";
+import { ArrowLeft, ArrowRight, ChartColumn, Eye, EyeOff, Lock, Mail, Package, Users } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
+import styles from "../sign-up/signup.module.css";
+import loginStyles from "./login.module.css";
 import { kassaPost } from "@/lib/kassa-client";
 import { firstPermittedPath, type BusinessAccess } from "@/lib/kassa-permissions";
 import { setOfflineActiveUser } from "@/lib/offline-sales";
-
-const bullets = [
-  "One reconciled view of every sale, every channel",
-  "Catch failed or missing payments the same day",
-  "Know exactly which staff member handled each sale",
-];
 
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
@@ -123,137 +120,71 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="h-screen absolute inset-0 z-10 flex flex-col lg:grid lg:h-screen lg:overflow-hidden lg:grid-cols-[5fr_6fr]">
-      {/* Splash header (mobile/tablet) / Left panel (desktop) */}
-      <div className="relative flex flex-col bg-[#08745F] overflow-hidden text-white px-6 pt-6 pb-6 lg:px-14 lg:pt-8 lg:pb-8">
-        <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-sm flex-1 flex-col justify-between">
-          <div>
-            <div className="mb-5 lg:mb-10">
-              <Logo variant="light" />
-            </div>
-              <h1 className=" text-[28px] lg:text-3xl font-semibold leading-tight max-w-sm">
-                Welcome back.
-                <br />
-                Your money in <br /> One clear picture.
-              </h1>
+    <main className={styles.page}>
+      <div className={styles.formSide}>
+        <header className={styles.header}>
+          <Link href="/" className={styles.brand} aria-label="KASSA home">
+            <Image src="/logo.png" alt="" width={38} height={38} unoptimized />
+            <span>KASSA</span>
+          </Link>
+          <Link href="/" className={styles.back}><ArrowLeft size={16} /> <span>Back to home</span></Link>
+        </header>
 
-              <p className="mt-4 hidden lg:block max-w-sm text-sm text-white/70 leading-relaxed">
-                Log in to see today&apos;s sales across every branch, channel, and
-                staff member — in real time.
-              </p>
-
-              <ul className="mt-6 hidden lg:block space-y-2.5">
-                {bullets.map((item) => (
-                  <li key={item} className="flex items-start gap-2.5 text-sm text-white/85">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-white/60" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
+        <div className={`${styles.formContainer} ${loginStyles.container}`}>
+          <div className={`${styles.intro} ${loginStyles.intro}`}>
+            <h1>Welcome back.</h1>
+            <p>Log in to your KASSA account to manage your business.</p>
           </div>
 
-          <blockquote className="mt-8 hidden max-w-sm rounded-lg border border-white/20 bg-white/10 p-5 backdrop-blur-sm lg:block">
-            <p className="text-sm text-white/90 leading-relaxed">
-              &ldquo;I don&apos;t need faster payments. I need to know, at a
-              glance, that every naira coming in is accounted for.&rdquo;
-            </p>
-            <footer className="mt-3 text-xs text-white/60">
-              Adebora Okafor; Business Owner, 2-branch pharmacy
-            </footer>
-          </blockquote>
-        </div>
-      </div>
-
-      {/* Right / form panel */}
-      <div className="flex items-center justify-center bg-white px-6 py-8 ">
-        <div className="w-full max-w-sm">
-          <h2 className="text-2xl font-semibold text-gray-900">
-            Log in to your account
-          </h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Enter your details to access your dashboard.
-          </p>
-
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-900 mb-1.5">
-                Work email
-              </label>
-              <input
-                id="email"
-                required
-                type="email"
-                placeholder="name@business.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#123A2E]/30 focus:border-[#123A2E]"
-              />
+          <form onSubmit={handleSubmit} className={`${styles.form} ${loginStyles.form}`} aria-busy={submitting}>
+            <div className={styles.field}>
+              <label htmlFor="email">Email address</label>
+              <div className={styles.inputWrap}>
+                <span className={styles.inputIcon} aria-hidden="true"><Mail size={18} strokeWidth={1.7} /></span>
+                <input id="email" name="email" type="email" autoComplete="username" required placeholder="you@example.com" value={email} onChange={event => setEmail(event.target.value)} />
+              </div>
             </div>
-
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-900 mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="password"
-                  required
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2.5 pr-10 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#123A2E]/30 focus:border-[#123A2E]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-controls="password"
-                  aria-pressed={showPassword}
-                  title={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded text-gray-400 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#08745F]"
-                >
-                  {showPassword ? <EyeOff size={18} strokeWidth={1.8} /> : <Eye size={18} strokeWidth={1.8} />}
-                </button>
+            <div className={styles.field}>
+              <label htmlFor="password">Password</label>
+              <div className={styles.inputWrap}>
+                <span className={styles.inputIcon} aria-hidden="true"><Lock size={18} strokeWidth={1.7} /></span>
+                <input id="password" name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required placeholder="Enter your password" value={password} onChange={event => setPassword(event.target.value)} className={styles.withTrailing} />
+                <button type="button" className={styles.visibility} aria-label={showPassword ? "Hide password" : "Show password"} aria-controls="password" aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-sm">
-              <label className="flex items-center gap-2 text-gray-600">
-                <input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} disabled={submitting} className="h-4 w-4 rounded border-gray-300 accent-[#08745F] focus:ring-[#08745F]/30" />
-                Remember me
+            <div className={loginStyles.options}>
+              <label className={loginStyles.remember}>
+                <input type="checkbox" name="rememberMe" checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} disabled={submitting} />
+                <span>Remember me</span>
               </label>
-              <a href="/forgot-password" className="font-medium text-[#08745F] hover:underline">
-                Forgot password?
-              </a>
+              <Link href="/forgot-password" className={loginStyles.recovery}>Forgot password?</Link>
             </div>
 
-            {error && (
-              <p role="alert" className="text-sm text-red-700">{error}</p>
-            )}
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-md bg-[#08745F] py-2.5 text-sm font-semibold text-white hover:bg-[#08745F] transition-colors"
-            >
-              {submitting ? "Signing in..." : "Log in"}
+            {error && <p role="alert" className={styles.error}>{error}</p>}
+            <button type="submit" disabled={submitting} className={styles.submit}>
+              {submitting ? "Signing in…" : "Log in"} {!submitting && <ArrowRight size={18} aria-hidden="true" />}
             </button>
+
+            <p className={`${styles.signIn} ${loginStyles.signup}`}>New to KASSA? <Link href="/sign-up">Create an account</Link></p>
           </form>
-
-          <div className="my-5 flex items-center gap-3">
-            <div className="h-px flex-1 bg-gray-200" />
-            <span className="text-xs text-gray-400">or</span>
-            <div className="h-px flex-1 bg-gray-200" />
-          </div>
-
-          <p className="text-center text-sm text-gray-600">
-            New to Kassa?{" "}
-            <a href="/sign-up" className="font-medium text-[#08745F] hover:underline">
-              Create a business account
-            </a>
-          </p>
         </div>
+        <footer className={styles.footer}>Built for Nigerian businesses.</footer>
       </div>
-    </div>
+
+      <aside className={styles.photoSide} aria-label="KASSA for retailers">
+        <Image src="/landing/retail-owner.webp" alt="Illustrative portrait of a shop owner in her retail store" fill sizes="(min-width: 900px) 50vw, 1px" className={styles.photo} />
+        <div className={styles.photoShade} />
+        <div className={styles.photoCopy}>
+          <div className={styles.accent} />
+          <h2>Your entire business.<br />Under control.</h2>
+          <ul>
+            <li><ChartColumn size={19} strokeWidth={1.8} /> Stay on top of sales and expenses</li>
+            <li><Package size={19} strokeWidth={1.8} /> Know what is in stock</li>
+            <li><Users size={19} strokeWidth={1.8} /> Manage your staff and branches</li>
+          </ul>
+        </div>
+      </aside>
+    </main>
   );
 }
