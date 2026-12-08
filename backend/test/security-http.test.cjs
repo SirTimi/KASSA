@@ -165,3 +165,36 @@ test('database-backed offline sale replay cannot deduct inventory twice', async 
   assert.equal(await prisma.sale.count({ where: { reference: first.reference } }), 1);
   assert.equal((await prisma.stockBalance.findUnique({ where: { productId_branchId: { productId: productB.id, branchId: branchB.id } } })).quantity, 8);
 });
+
+test('email verification gate blocks business access until database-backed challenge succeeds', async () => {
+  const smtp = require('../src/auth/smtp-email');
+  const original = smtp.sendSmtpEmail;
+  const keys = ['KASSA_EMAIL_VERIFICATION_ENABLED','SMTP_HOST','SMTP_PORT','SMTP_USER','SMTP_PASSWORD','SMTP_FROM'];
+  const old = Object.fromEntries(keys.map(key => [key,process.env[key]]));
+  let delivered;
+  try {
+    Object.assign(process.env, { KASSA_EMAIL_VERIFICATION_ENABLED: 'true', SMTP_HOST: 'mail.example.com', SMTP_PORT: '465', SMTP_USER: 'no-reply@example.com', SMTP_PASSWORD: 'fixture-only', SMTP_FROM: 'no-reply@example.com' });
+    smtp.sendSmtpEmail = async (_config, recipient, _subject, text) => { assert.equal(recipient, b.user.email); delivered = text.match(/is: (\d{6})/)[1]; };
+    const profile = await get('/auth/me', b.accessToken);
+    assert.equal(profile.emailVerificationRequired, true);
+    assert.equal(profile.emailVerifiedAt, null);
+    for (const secret of ['emailCodeHash','emailCodeAttempts','emailCodeSends']) assert.equal(Object.hasOwn(profile, secret), false);
+    await get('/businesses/mine', b.accessToken, 403);
+    await post('/businesses/onboarding', b.accessToken, { businessName: 'Blocked ' + suffix, branches: [{ name: 'Main' }] }, 403);
+    await post('/auth/send-email-code', null, {}, 401);
+    const send = await post('/auth/send-email-code', b.accessToken, {}, 200);
+    assert.match(delivered, /^\d{6}$/);
+    assert.equal(send.verified, false);
+    const stored = await prisma.user.findUnique({where:{id:b.user.id}});
+    assert.equal(stored.emailCodeHash.length,64);
+    await post('/auth/send-email-code', b.accessToken, {}, 429);
+    await post('/auth/verify-email', b.accessToken, {code: delivered === '000000' ? '000001' : '000000'}, 400);
+    await post('/auth/verify-email', b.accessToken, {code: delivered}, 200);
+    assert.equal((await get('/auth/me', b.accessToken)).emailVerificationRequired,false);
+    assert.equal((await get('/businesses/mine', b.accessToken))[0].id,businessB.id);
+    assert.equal((await prisma.user.findUnique({where:{id:b.user.id}})).emailCodeHash,null);
+  } finally {
+    smtp.sendSmtpEmail = original;
+    for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
+  }
+});
