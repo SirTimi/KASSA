@@ -37,7 +37,7 @@
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .progressLabel { color: var(--green); white-space: nowrap; }
 .mobileBrand, .mobileSteps { display: none; }
-.progressTrack { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; margin: 15px 0 0; }
+.progressTrack { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px; margin: 15px 0 0; }
 .progressTrack span { height: 4px; border-radius: 3px; background: #e6ece7; }
 .progressTrack .progressFilled { background: var(--green); }
 .workspace { max-width: 570px; margin: clamp(26px,5vh,58px) auto 0; }
@@ -96,7 +96,7 @@
   .content { max-width: 650px; padding: 22px 24px 30px; }
   .mobileBrand { display: inline-flex; font-size: 20px; color: #08402f; }
   .setupLabel { display: none; }
-  .mobileSteps { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; margin-top: 9px; font-size: 10px; color: var(--muted); text-align: center; }
+  .mobileSteps { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px; margin-top: 9px; font-size: 10px; color: var(--muted); text-align: center; }
   .mobileCurrent { color: var(--green); font-weight: 700; }
   .workspace { margin-top: 34px; }
   .intro h1 { font-size: 30px; }
