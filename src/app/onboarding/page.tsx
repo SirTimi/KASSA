@@ -1,17 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
+import Image from "next/image";
 import { useStoredString } from "@/lib/browser-state";
 import { useRouter } from "next/navigation";
-import { Check, Plus } from "lucide-react";
-
-import Logo from "@/components/logo";
+import { ArrowLeft, ArrowRight, Building2, Check, Info, Landmark, MapPin, Plus, Store, Users, X } from "lucide-react";
+import styles from "./onboarding.module.css";
 import { kassaPost } from "@/lib/kassa-client";
 
 type StaffMember = { fullName: string; role: string; phone: string };
 type Branch = { name: string; address: string; phone: string };
 
-const steps = ["Business info", "Branches", "Receiving account", "Invite staff"];
+const steps = [
+  { label: "Business details", short: "Business", icon: Store, title: "Tell us about your business", description: "These details help personalise your workspace and receipts.", tip: "Use the name your customers recognise. You can update your business information later." },
+  { label: "Store locations", short: "Branches", icon: MapPin, title: "Add your store locations", description: "Set up the branches where you sell and manage stock.", tip: "Start with your main store. Each branch has its own stock records and sales history." },
+  { label: "Receiving account", short: "Bank account", icon: Landmark, title: "Add a receiving account", description: "Enter the Nigerian bank account your customers pay into, or leave it blank for now.", tip: "Payments go directly to your business. KASSA records staff-confirmed payments; it does not hold your money." },
+  { label: "Your team", short: "Team", icon: Users, title: "Set up your team", description: "Save staff details now, or invite your team from the dashboard later.", tip: "Staff details saved here are drafts. No account or invitation is created until you invite them from Staff & branches." },
+];
+
+function Field({ label, id, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; id: string }) {
+  return <div className={styles.field}><label htmlFor={id}>{label}</label><input id={id} {...props} /></div>;
+}
+
+function Select({ label, id, value, onChange, children }: { label: string; id: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
+  return <div className={styles.field}><label htmlFor={id}>{label}</label><select id={id} value={value} onChange={event => onChange(event.target.value)}>{children}</select></div>;
+}
 
 const businessTypes = [
   "Pharmacy",
@@ -29,6 +43,9 @@ export default function OnboardingPage() {
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const inFlight = useRef(false);
+  const current = steps[step - 1];
+  const StepIcon = current.icon;
 
   // Step 1
   const rawPrefill = useStoredString("session", "kassa_onboarding_prefill");
@@ -54,11 +71,10 @@ export default function OnboardingPage() {
   // Step 4
   const [staff, setStaff] = useState<StaffMember[]>([
     { fullName: "", role: "Cashier", phone: "" },
-    { fullName: "", role: "Branch manager", phone: "" },
   ]);
 
   const addBranch = () =>
-    setBranches([...branches, { name: "", address: "", phone: "" }]);
+    setBranches(current => current.length < 20 ? [...current, { name: "", address: "", phone: "" }] : current);
 
   const updateBranch = (index: number, field: keyof Branch, value: string) => {
     const next = [...branches];
@@ -67,7 +83,7 @@ export default function OnboardingPage() {
   };
 
   const addStaff = () =>
-    setStaff([...staff, { fullName: "", role: "Cashier", phone: "" }]);
+    setStaff(current => current.length < 50 ? [...current, { fullName: "", role: "Cashier", phone: "" }] : current);
 
   const updateStaff = (index: number, field: keyof StaffMember, value: string) => {
     const next = [...staff];
@@ -99,10 +115,11 @@ export default function OnboardingPage() {
     }
     setError("");
     setStep((current) => Math.min(4, current + 1));
+    window.scrollTo({ top: 0 });
   };
 
   const handleFinish = async () => {
-    if (submitting) return;
+    if (inFlight.current) return;
     if (!businessName.trim() || branches.some((branch) => !branch.name.trim())) {
       setError("Complete your business and branch details before finishing.");
       return;
@@ -112,6 +129,7 @@ export default function OnboardingPage() {
       return;
     }
     setError("");
+    inFlight.current = true;
     setSubmitting(true);
     try {
       await kassaPost("/api/businesses/onboarding", {
@@ -133,316 +151,118 @@ export default function OnboardingPage() {
           phone: member.phone.trim() || undefined,
         })),
       });
-      sessionStorage.removeItem("kassa_onboarding_prefill");
+      try { sessionStorage.removeItem("kassa_onboarding_prefill"); } catch { /* Setup has already been saved. */ }
       router.replace("/dashboard");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Unable to save your business.";
       setError(message);
       if (message.toLowerCase().includes("sign in")) router.replace("/login");
-    } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
 
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (step < 4) handleContinue();
+    else void handleFinish();
+  }
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="max-w-2xl mx-auto pt-10 px-4">
-        {/* Top bar */}
-        <div className="flex items-center justify-between mb-8">
-          <Logo />
-          <button className="text-sm text-gray-500 hover:text-gray-700">
-            Save and exit
-          </button>
+    <main className={styles.page}>
+      <aside className={styles.sidebar}>
+        <div className={styles.brand}><Image src="/logo.png" alt="" width={36} height={36} unoptimized /><span>KASSA</span></div>
+        <div className={styles.sideIntro}>
+          <p className={styles.eyebrow}>YOUR WORKSPACE</p>
+          <h2>Build a better way<br />to run your store.</h2>
+          <p>Four simple steps to get your business ready.</p>
         </div>
-
-        {/* Heading */}
-        <div className="text-center mb-8">
-          <h1 className="text-xl font-semibold text-gray-900 mb-1">
-            Set up your business
-          </h1>
-          <p className="text-sm text-gray-500">
-            A few details before you start taking sales. Takes about 3 minutes.
-          </p>
-        </div>
-
-        {/* Stepper */}
-        <div className="flex items-center justify-center gap-3 mb-8 max-w-lg mx-auto">
-          {steps.map((label, i) => {
-            const stepNum = i + 1;
-            const isDone = stepNum < step;
-            const isActive = stepNum === step;
-            return (
-              <div key={label} className="flex items-center flex-1">
-                <div className="flex flex-col items-center gap-2 shrink-0">
-                  <div
-                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold ${
-                      isDone || isActive
-                        ? "bg-emerald-700 text-white"
-                        : "bg-gray-100 text-gray-400"
-                    }`}
-                  >
-                    {isDone ? <Check size={14} /> : stepNum}
-                  </div>
-                  <span
-                    className={`text-xs font-medium whitespace-nowrap ${
-                      isActive
-                        ? "text-emerald-700"
-                        : isDone
-                        ? "text-gray-700"
-                        : "text-gray-400"
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </div>
-                {stepNum < steps.length && (
-                  <div
-                    className={`flex-1 h-0.5 mx-2 -mt-5 ${
-                      isDone ? "bg-emerald-700" : "bg-gray-200"
-                    }`}
-                  />
-                )}
-              </div>
-            );
+        <ol className={styles.sideSteps} aria-label="Setup progress">
+          {steps.map(({ label, icon: Icon }, index) => {
+            const done = index + 1 < step;
+            const active = index + 1 === step;
+            return <li key={label} aria-current={active ? "step" : undefined} className={active ? styles.activeStep : done ? styles.doneStep : styles.futureStep}>
+              <span className={styles.stepIcon}>{done ? <Check size={19} /> : <Icon size={20} strokeWidth={1.7} />}</span>
+              <div><span className={styles.stepNumber}>Step {index + 1}</span><strong>{label}</strong></div>
+              {done && <span className={styles.completedText}>Done</span>}
+            </li>;
           })}
+        </ol>
+        <div className={styles.sideTip}><Info size={20} strokeWidth={1.7} /><div><strong>Good to know</strong><p>{current.tip}</p></div></div>
+        <p className={styles.sideFooter}>Built for Nigerian businesses.</p>
+      </aside>
+      <section className={styles.content}>
+        <header className={styles.topbar}>
+          <div className={styles.mobileBrand}><Image src="/logo.png" alt="" width={32} height={32} unoptimized /><span>KASSA</span></div>
+          <span className={styles.setupLabel}>Business setup</span>
+          <span className={styles.progressLabel}>Step {step} of {steps.length}</span>
+        </header>
+        <div className={styles.progressTrack} role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={4} aria-valuenow={step}>
+          {steps.map((item, index) => <span key={item.label} className={index < step ? styles.progressFilled : ""} />)}
         </div>
-
-        {/* Card */}
-        <div className="bg-white rounded-xl border border-gray-200 p-6 mb-10">
-          {step === 1 && (
-            <div>
-              <h2 className="font-semibold text-gray-900 mb-1">
-                Tell us about your business
-              </h2>
-              <p className="text-sm text-gray-500 mb-5">
-                This appears on receipts and your dashboard.
-              </p>
-
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Business logo (optional)
-              </label>
-              <button className="w-10 h-10 rounded-full border border-dashed border-gray-300 flex items-center justify-center text-gray-400 mb-5">
-                <Plus size={16} />
-              </button>
-
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Business name
-              </label>
-              <input
-                value={businessName}
-                onChange={(e) => setBusinessName(e.target.value)}
-                placeholder="e.g. Adebola Pharmacy"
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-4"
-              />
-
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Business type
-              </label>
-              <select
-                value={businessType}
-                onChange={(e) => setBusinessType(e.target.value)}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-4 text-gray-700"
-              >
-                <option value="">Select business type</option>
-                {businessTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Registered business name (RC number optional)
-              </label>
-              <input
-                value={registeredName}
-                onChange={(e) => setRegisteredName(e.target.value)}
-                placeholder="As registered with CAC"
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-4"
-              />
-
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Number of staff (total)
-              </label>
-              <input
-                type="number"
-                value={staffCount}
-                onChange={(e) => setStaffCount(e.target.value)}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-          )}
-
-          {step === 2 && (
-            <div>
-              <h2 className="font-semibold text-gray-900 mb-1">
-                Add your branches
-              </h2>
-              <p className="text-sm text-gray-500 mb-5">
-                You can manage each branch&apos;s sales and staff separately.
-              </p>
-
-              {branches.map((branch, i) => (
-                <div key={i} className="border-t border-gray-100 first:border-t-0 pt-4 first:pt-0 mb-4">
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                    Branch name
-                  </label>
-                  <input
-                    value={branch.name}
-                    onChange={(e) => updateBranch(i, "name", e.target.value)}
-                    placeholder="e.g. Main branch"
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-3"
-                  />
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                    Address
-                  </label>
-                  <input
-                    value={branch.address}
-                    onChange={(e) => updateBranch(i, "address", e.target.value)}
-                    placeholder="e.g. Wuse II, Abuja"
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-3"
-                  />
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                    Phone number
-                  </label>
-                  <input
-                    value={branch.phone}
-                    onChange={(e) => updateBranch(i, "phone", e.target.value)}
-                    placeholder="+234"
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-              ))}
-
-              <button
-                onClick={addBranch}
-                className="text-sm font-medium text-emerald-700 flex items-center gap-1"
-              >
-                <Plus size={14} /> Add another branch
-              </button>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div>
-              <h2 className="mb-1 font-semibold text-gray-900">Business receiving bank account</h2>
-              <p className="mb-5 text-sm text-gray-500">
-                Customers pay your business directly. Add any Nigerian bank account now,
-                or skip and add accounts in Business Owner Settings later.
-              </p>
-              <label className="mb-1.5 block text-sm font-medium text-gray-700">Bank or receiving institution</label>
-              <input value={settlementBank} maxLength={120}
-                onChange={e => setSettlementBank(e.target.value)}
-                placeholder="Type any bank name, including digital banks"
-                className="mb-4 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700"/>
-              <label className="mb-1.5 block text-sm font-medium text-gray-700">Account number</label>
-              <input value={accountNumber} inputMode="numeric" maxLength={10}
-                onChange={e => setAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                placeholder="10-digit NUBAN account number"
-                className="mb-4 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700"/>
-              <label className="mb-1.5 block text-sm font-medium text-gray-700">Account holder name</label>
-              <input value={accountName} maxLength={150}
-                onChange={e => setAccountName(e.target.value)}
-                placeholder="Name on the business receiving account"
-                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700"/>
-              <p className="mt-3 text-xs text-amber-800">
-                Account information is supplied by you and is not yet verified by a bank.
-                Adding an account does not connect automatic bank notifications.
-              </p>
-            </div>
-          )}
-
-          {step === 4 && (
-            <div>
-              <h2 className="font-semibold text-gray-900 mb-1">
-                Invite your team
-              </h2>
-              <p className="text-sm text-gray-500 mb-5">
-                Add staff details now; account invitations will be available later.
-              </p>
-
-              {staff.map((member, i) => (
-                <div key={i} className="grid grid-cols-2 gap-4 mb-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                      Full name
-                    </label>
-                    <input
-                      value={member.fullName}
-                      onChange={(e) => updateStaff(i, "fullName", e.target.value)}
-                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                      Role
-                    </label>
-                    <select
-                      value={member.role}
-                      onChange={(e) => updateStaff(i, "role", e.target.value)}
-                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700"
-                    >
-                      {roles.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                      Phone number
-                    </label>
-                    <input
-                      value={member.phone}
-                      onChange={(e) => updateStaff(i, "phone", e.target.value)}
-                      placeholder="+234"
-                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-              ))}
-
-              <button
-                onClick={addStaff}
-                className="text-sm font-medium text-emerald-700 flex items-center gap-1 mb-2"
-              >
-                <Plus size={14} /> Add another staff member
-              </button>
-              <p className="text-xs text-gray-400">
-                You can skip this and invite staff later from Staff &amp; branches.
-              </p>
-            </div>
-          )}
-
-          {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
-          <div className="flex justify-between mt-6">
-            <button
-              onClick={() => { setError(""); setStep((s) => Math.max(1, s - 1)); }}
-              disabled={step === 1 || submitting}
-              className="px-4 py-2 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 disabled:opacity-40"
-            >
-              Back
-            </button>
-            {step < 4 ? (
-              <button
-                onClick={handleContinue}
-                className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold"
-              >
-                Continue
-              </button>
-            ) : (
-              <button
-                onClick={handleFinish}
-                disabled={submitting}
-                className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold"
-              >
-                {submitting ? "Saving business..." : "Finish setup"}
-              </button>
-            )}
+        <div className={styles.mobileSteps} aria-hidden="true">{steps.map((item, index) => <span key={item.label} className={index + 1 === step ? styles.mobileCurrent : ""}>{item.short}</span>)}</div>
+        <div className={styles.workspace}>
+          <div className={styles.intro}>
+            <div className={styles.titleIcon}><StepIcon size={25} strokeWidth={1.7} /></div>
+            <h1>{current.title}</h1>
+            <p>{current.description}</p>
           </div>
+
+          <form onSubmit={handleSubmit} aria-busy={submitting} className={styles.form}>
+            <fieldset disabled={submitting} className={styles.fields}>
+              {step === 1 && <>
+                <Field id="businessName" label="Business name" value={businessName} onChange={event => setBusinessName(event.target.value)} placeholder="e.g. Adebola Pharmacy" maxLength={150} autoComplete="organization" required />
+                <Select id="businessType" label="Business type (optional)" value={businessType} onChange={setBusinessType}>
+                  <option value="">Select business type</option>
+                  {businessTypes.map(type => <option key={type}>{type}</option>)}
+                </Select>
+                <Field id="registeredName" label="Registered business name (optional)" value={registeredName} onChange={event => setRegisteredName(event.target.value)} placeholder="As registered with CAC" maxLength={200} />
+                <Field id="staffCount" label="Number of staff (optional)" type="number" min={0} max={100000} step={1} inputMode="numeric" value={staffCount} onChange={event => setStaffCount(event.target.value)} placeholder="e.g. 3" />
+              </>}
+
+              {step === 2 && <>
+                {branches.map((branch, index) => <div key={index} className={styles.entry}>
+                  <div className={styles.entryHeader}><span><Building2 size={18} /> {index === 0 ? "Main store" : "Branch " + (index + 1)}</span>
+                    {index > 0 && <button type="button" className={styles.remove} aria-label={"Remove branch " + (index + 1)} onClick={() => setBranches(items => items.filter((_, i) => i !== index))}><X size={17} /></button>}
+                  </div>
+                  <Field id={"branchName-" + index} label="Branch name" value={branch.name} onChange={event => updateBranch(index, "name", event.target.value)} placeholder="e.g. Main branch" maxLength={120} required />
+                  <Field id={"branchAddress-" + index} label="Address (optional)" value={branch.address} onChange={event => updateBranch(index, "address", event.target.value)} placeholder="e.g. Wuse II, Abuja" maxLength={300} />
+                  <Field id={"branchPhone-" + index} label="Phone number (optional)" value={branch.phone} onChange={event => updateBranch(index, "phone", event.target.value)} placeholder="+234" type="tel" maxLength={32} />
+                </div>)}
+                <button type="button" className={styles.add} onClick={addBranch} disabled={branches.length >= 20}><Plus size={18} /> Add another branch</button>
+              </>}
+
+              {step === 3 && <>
+                <Field id="settlementBank" label="Bank or receiving institution" value={settlementBank} onChange={event => setSettlementBank(event.target.value)} placeholder="Enter your bank name" maxLength={100} />
+                <Field id="accountNumber" label="Account number" value={accountNumber} inputMode="numeric" maxLength={10} onChange={event => setAccountNumber(event.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="10-digit account number" />
+                <Field id="accountName" label="Account holder name" value={accountName} onChange={event => setAccountName(event.target.value)} placeholder="Name on the receiving account" maxLength={150} />
+                <div className={styles.notice}><Info size={18} /><p>Account details are supplied by you, not verified by a bank. Adding an account does not enable automatic payment notifications. This step is optional.</p></div>
+              </>}
+
+              {step === 4 && <>
+                {staff.map((member, index) => <div key={index} className={styles.entry}>
+                  <div className={styles.entryHeader}><span><Users size={18} /> Staff member {index + 1}</span>
+                    <button type="button" className={styles.remove} aria-label={"Remove staff member " + (index + 1)} onClick={() => setStaff(items => items.filter((_, i) => i !== index))}><X size={17} /></button>
+                  </div>
+                  <div className={styles.fieldRow}>
+                    <Field id={"staffName-" + index} label="Full name" value={member.fullName} onChange={event => updateStaff(index, "fullName", event.target.value)} placeholder="e.g. Ada Okafor" maxLength={120} />
+                    <Select id={"staffRole-" + index} label="Role" value={member.role} onChange={value => updateStaff(index, "role", value)}>{roles.map(role => <option key={role}>{role}</option>)}</Select>
+                  </div>
+                  <Field id={"staffPhone-" + index} label="Phone number (optional)" value={member.phone} onChange={event => updateStaff(index, "phone", event.target.value)} placeholder="+234" type="tel" maxLength={32} />
+                </div>)}
+                <button type="button" className={styles.add} onClick={addStaff} disabled={staff.length >= 50}><Plus size={18} /> Add a staff member</button>
+                <div className={styles.notice}><Info size={18} /><p>Staff details are saved as drafts only. Leave this step empty to invite staff later.</p></div>
+              </>}
+            </fieldset>
+            {error && <p role="alert" className={styles.error}>{error}</p>}
+            <div className={styles.actions}>
+              <button type="button" className={styles.back} disabled={step === 1 || submitting} onClick={() => { setError(""); setStep(value => Math.max(1, value - 1)); window.scrollTo({ top: 0 }); }}><ArrowLeft size={17} /> Back</button>
+              <button type="submit" className={styles.primary} disabled={submitting}>{submitting ? "Saving business…" : step === 4 ? "Finish setup" : "Continue"} {!submitting && <ArrowRight size={18} />}</button>
+            </div>
+            <p className={styles.saveNote}>{step === 4 ? "Your business is created when you finish setup." : "You can go back and edit these details before finishing."}</p>
+          </form>
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
