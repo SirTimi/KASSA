@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, Check, Info, Landmark, MapPin, Plus, Store, Users, X } from "lucide-react";
 import styles from "./onboarding.module.css";
 import { KassaRequestError, kassaPost } from "@/lib/kassa-client";
+import { needsEmailVerification } from "@/lib/email-verification";
 
 type StaffMember = { fullName: string; role: string; phone: string };
 type Branch = { name: string; address: string; phone: string };
@@ -45,7 +46,7 @@ export default function OnboardingPage() {
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const originalUser = useRef<{ id: string; email: string } | null>(null);
-  const [sessionState, setSessionState] = useState<"checking" | "ready" | "expired" | "different" | "unavailable">("checking");
+  const [sessionState, setSessionState] = useState<"checking" | "ready" | "expired" | "different" | "unavailable" | "verification">("checking");
   const [accountEmail, setAccountEmail] = useState("");
   const checkSequence = useRef(0);
 
@@ -70,6 +71,7 @@ export default function OnboardingPage() {
       }
       originalUser.current = { id: profile.id, email: profile.email };
       setAccountEmail(profile.email);
+      if (needsEmailVerification(profile)) { setSessionState("verification"); return; }
       setSessionState("ready");
       setError("");
     } catch {
@@ -196,6 +198,9 @@ export default function OnboardingPage() {
       if (cause instanceof KassaRequestError && cause.status === 401) {
         setSessionState("expired");
         setError("");
+      } else if (cause instanceof KassaRequestError && cause.status === 403 && cause.code === "EMAIL_VERIFICATION_REQUIRED") {
+        setSessionState("verification");
+        setError("");
       } else if (cause instanceof KassaRequestError && cause.status === 409 && cause.code === "ONBOARDING_ACCOUNT_CHANGED") {
         setSessionState("different");
         setError("");
@@ -259,11 +264,12 @@ export default function OnboardingPage() {
               <div className={styles.sessionNotice} role="status">
                 <Info size={20} />
                 <div>
-                  <strong>{sessionState === "checking" ? "Checking your session…" : sessionState === "expired" ? "Your session has expired." : sessionState === "different" ? "A different account is signed in." : "Could not check your session."}</strong>
-                  <p>{sessionState === "checking" ? "Please wait while we check your account." : sessionState === "unavailable" ? "Your details are still here. Check your connection and try again." : "Keep this page open. Sign in to the same account in a new tab, return here and check your session. Your entered details will remain in this tab."}</p>
-                  {accountEmail && (sessionState === "expired" || sessionState === "different") && <p className={styles.sessionEmail}>{accountEmail}</p>}
+                  <strong>{sessionState === "checking" ? "Checking your session…" : sessionState === "expired" ? "Your session has expired." : sessionState === "different" ? "A different account is signed in." : sessionState === "verification" ? "Verify your email to continue." : "Could not check your session."}</strong>
+                  <p>{sessionState === "checking" ? "Please wait while we check your account." : sessionState === "unavailable" ? "Your details are still here. Check your connection and try again." : sessionState === "verification" ? "Complete verification in a new tab, then return here and check your session. Your entered details will remain in this tab." : "Keep this page open. Sign in to the same account in a new tab, return here and check your session. Your entered details will remain in this tab."}</p>
+                  {accountEmail && (sessionState === "expired" || sessionState === "different" || sessionState === "verification") && <p className={styles.sessionEmail}>{accountEmail}</p>}
                   {sessionState !== "checking" && <div className={styles.sessionActions}>
                     {(sessionState === "expired" || sessionState === "different") && <a href="/login" target="_blank" rel="noopener noreferrer" className={styles.sessionLink}>Sign in in a new tab <ArrowRight size={15} /></a>}
+                    {sessionState === "verification" && <a href="/verify-email?send=1" target="_blank" rel="noopener noreferrer" className={styles.sessionLink}>Verify email in a new tab <ArrowRight size={15} /></a>}
                     <button type="button" className={styles.back} onClick={() => void checkSession()}>Check session</button>
                   </div>}
                 </div>

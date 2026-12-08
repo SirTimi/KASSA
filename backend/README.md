@@ -2,7 +2,7 @@
 
 NestJS API with Prisma 7, PostgreSQL 16 and private Google Cloud Storage receipts. The backend supports authentication and remembered sessions, password recovery, businesses, branch/role permissions, staff invitations, inventory, sales, offline synchronization, customers, reports, expenses, disputes, support and subscription billing.
 
-Merchant payments are direct to the merchant with staff confirmation; there is no connected bank feed or merchant settlement service. Monnify collects only KASSA subscription fees. Password recovery requires a configured Resend sender. Automated conflict resolution for offline price/stock changes and automated billing refunds/proration are not implemented.
+Merchant payments are direct to the merchant with staff confirmation; there is no connected bank feed or merchant settlement service. Monnify collects only KASSA subscription fees. Password recovery and email verification use authenticated cPanel SMTP. Automated conflict resolution for offline price/stock changes and automated billing refunds/proration are not implemented.
 
 ## Local development
 
@@ -50,7 +50,7 @@ The test suite covers invalid JWTs and claims, privilege injection, business/bra
 
 The API runs on Cloud Run, using a dedicated runtime service account for Cloud SQL and the private receipts bucket. The migration job uses separate database credentials and runs committed migrations before the API deployment. Secret Manager supplies JWT_SECRET, DATABASE_URL and provider credentials. Configure CLOUD_SQL_INSTANCE for the deployed container's private Cloud SQL proxy, GCS_BUCKET_NAME for receipts, FRONTEND_URL for the public web origin, and PORT=8080 on Cloud Run.
 
-For subscription billing see [SUBSCRIPTION_BILLING_SETUP.md](SUBSCRIPTION_BILLING_SETUP.md). Resend requires RESEND_API_KEY, PASSWORD_RESET_FROM (verified sender), and PASSWORD_RESET_ORIGIN (trusted HTTPS web origin). Do not activate billing or feature gates until verified.
+For subscription billing see [SUBSCRIPTION_BILLING_SETUP.md](SUBSCRIPTION_BILLING_SETUP.md). See [SMTP and verification setup](EMAIL_SETUP.md). Do not activate billing or feature gates until verified.
 
 Access tokens expire after 15 minutes; remembered sessions use opaque hashed tokens with absolute expiry. Password reset and change revoke remembered sessions and invalidate prior access tokens. Explicit logout revokes the remembered session; an already-issued short-lived access token can remain valid until expiry unless revoked by password change/reset or account closure. Authorization is enforced in the backend, not only by hidden UI controls. Tenant and branch permissions differ by role; business-wide permissions are intentional where defined by the API.
 
