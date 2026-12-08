@@ -1,0 +1,55 @@
+.page {
+  --ink: #14251f;
+  --green: #0f6e56;
+  --dark: #08402f;
+  --muted: #59665f;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: #f5f8f5;
+  color: var(--ink);
+}
+.header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px clamp(24px,5vw,76px); }
+.brand { display: inline-flex; align-items: center; gap: 8px; color: var(--dark); font-size: 21px; font-weight: 800; letter-spacing: -.035em; text-decoration: none; }
+.brand img { display: block; }
+.back { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; font-weight: 550; }
+.back:hover { color: var(--green); }
+.center { flex: 1; display: grid; place-items: center; padding: 24px 24px 36px; }
+.card { width: 100%; max-width: 460px; padding: 34px; border-radius: 14px; border: 1px solid #dce5de; background: white; box-shadow: 0 8px 28px #153a2508; }
+.icon { width: 48px; height: 48px; border-radius: 10px; background: #e8f3ed; color: var(--green); display: grid; place-items: center; margin-bottom: 20px; }
+.iconWarning { background: #f8eee1; color: #925a19; }
+.card h1 { font-size: clamp(26px,3vw,32px); font-weight: 720; line-height: 1.2; letter-spacing: -.04em; margin: 0 0 10px; }
+.description { color: var(--muted); font-size: 14px; line-height: 1.65; margin: 0; overflow-wrap: anywhere; }
+.form { display: flex; flex-direction: column; gap: 18px; margin-top: 26px; }
+.field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.field label { font-size: 13px; line-height: 1.4; font-weight: 600; }
+.inputWrap { position: relative; min-width: 0; }
+.inputWrap input { width: 100%; min-height: 48px; background: #fff; border: 1px solid #d7dfd9; border-radius: 8px; padding: 11px 13px 11px 42px; font-size: 16px; line-height: 1.4; color: var(--ink); outline: none; }
+.inputWrap input::placeholder { color: #89948d; font-size: 14px; }
+.inputWrap input:focus { border-color: var(--green); box-shadow: 0 0 0 3px #0f6e5615; }
+.inputWrap input.password { padding-right: 46px; }
+.inputIcon { display: flex; position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: #68766e; pointer-events: none; }
+.visibility { display: grid; place-items: center; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 40px; height: 42px; border: 0; border-radius: 6px; background: transparent; color: #68766e; cursor: pointer; }
+.visibility:hover { color: var(--green); }
+.hint { margin: -8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.primary { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 48px; padding: 12px 16px; border-radius: 8px; border: 1px solid var(--dark); background: var(--dark); color: #fff; font-size: 14px; font-weight: 650; cursor: pointer; text-decoration: none; }
+.primary:hover { background: var(--green); border-color: var(--green); }
+.primary:disabled { opacity: .6; cursor: not-allowed; }
+.stateActions { display: flex; flex-direction: column; gap: 14px; margin-top: 26px; }
+.secondary { color: var(--green); font-size: 13px; font-weight: 600; text-align: center; padding: 5px; text-decoration: underline; text-underline-offset: 3px; }
+.bottom { text-align: center; font-size: 13px; line-height: 1.55; color: var(--muted); margin: 24px 0 0; padding-top: 18px; border-top: 1px solid #e3eae4; }
+.bottom a { color: var(--green); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+.error { background: #fff6f5; color: #942828; border-left: 3px solid #a32d2d; padding: 10px 12px; font-size: 13px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
+.footer { text-align: center; color: var(--muted); font-size: 12px; padding: 0 20px 20px; }
+.page a:focus-visible, .page button:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
+@media (max-width: 520px) {
+  .page { background: #fff; }
+  .header { padding: 20px 22px; }
+  .brand { font-size: 20px; }
+  .back { font-size: 12px; }
+  .center { padding: 26px 24px 32px; }
+  .card { border: 0; padding: 0; box-shadow: none; }
+  .card h1 { font-size: 29px; }
+  .inputWrap input, .primary { min-height: 50px; }
+}
