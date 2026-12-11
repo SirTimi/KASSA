@@ -103,6 +103,11 @@ export type MerchantRegistration = {
   bankAccountName?: string;
 };
 
+// Password recovery uses the same server and email delivery as the web app.
+export async function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return http<{ message: string }>('auth/forgot-password', undefined, { email: email.trim().toLowerCase() }, 'POST');
+}
+
 // The server's existing registration and onboarding endpoints are authoritative.
 // Do not send KASSA passwords to any third-party identity provider.
 export async function registerMerchantUser(details: MerchantRegistration): Promise<void> {

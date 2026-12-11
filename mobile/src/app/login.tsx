@@ -62,7 +62,7 @@ export default function LoginScreen() {
 
 <View style={styles.formContainer}>
   {/* Email input */}
-  <Text style={styles.label}>Email or phone number</Text>
+  <Text style={styles.label}>Email address</Text>
   <TextInput
     style={styles.input}
     placeholder="Enter your email address"
@@ -137,12 +137,8 @@ export default function LoginScreen() {
 {/* Forgot Password */}
 <Pressable
   style={styles.forgotPasswordContainer}
-  onPress={() =>
-    Alert.alert(
-      "Forgot Password",
-      "We'll set up password recovery later."
-    )
-  }
+  accessibilityRole="button"
+  onPress={() => router.push('/forgot-password')}
 >
   <Text style={styles.forgotPassword}>
     Forgot password?

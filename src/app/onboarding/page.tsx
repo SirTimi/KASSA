@@ -15,7 +15,7 @@ type Branch = { name: string; address: string; phone: string };
 
 const steps = [
   { label: "Business details", short: "Business", icon: Store, title: "Tell us about your business", description: "These details help personalise your workspace and receipts.", tip: "Use the name your customers recognise. You can update your business information later." },
-  { label: "Store locations", short: "Branches", icon: MapPin, title: "Add your store locations", description: "Set up the branches where you sell and manage stock.", tip: "Start with your main store. Each branch has its own stock records and sales history." },
+  { label: "Store locations", short: "Branches", icon: MapPin, title: "Set up your main store", description: "Create your first branch before choosing a subscription.", tip: "Your business starts with one branch. Choose a plan that includes more locations to add them after setup." },
   { label: "Receiving account", short: "Bank account", icon: Landmark, title: "Add a receiving account", description: "Enter the Nigerian bank account your customers pay into, or leave it blank for now.", tip: "Payments go directly to your business. KASSA records staff-confirmed payments; it does not hold your money." },
   { label: "Your team", short: "Team", icon: Users, title: "Set up your team", description: "Save staff details now, or invite your team from the dashboard later.", tip: "Staff details saved here are drafts. No account or invitation is created until you invite them from Staff & branches." },
   { label: "Subscription", short: "Plan", icon: CreditCard, title: "Choose your plan", description: "Choose a plan or continue free.", tip: "You can upgrade later from Settings." },
@@ -112,9 +112,6 @@ export default function OnboardingPage() {
   const [staff, setStaff] = useState<StaffMember[]>([
     { fullName: "", role: "Cashier", phone: "" },
   ]);
-
-  const addBranch = () =>
-    setBranches(current => current.length < 20 ? [...current, { name: "", address: "", phone: "" }] : current);
 
   const updateBranch = (index: number, field: keyof Branch, value: string) => {
     const next = [...branches];
@@ -305,7 +302,7 @@ export default function OnboardingPage() {
                   <Field id={"branchAddress-" + index} label="Address (optional)" value={branch.address} onChange={event => updateBranch(index, "address", event.target.value)} placeholder="e.g. Wuse II, Abuja" maxLength={300} />
                   <Field id={"branchPhone-" + index} label="Phone number (optional)" value={branch.phone} onChange={event => updateBranch(index, "phone", event.target.value)} placeholder="+234" type="tel" maxLength={32} />
                 </div>)}
-                <button type="button" className={styles.add} onClick={addBranch} disabled={branches.length >= 20}><Plus size={18} /> Add another branch</button>
+                <div className={styles.notice}><Info size={18} /><p>Start with one branch. Additional branches can be added from Staff &amp; branches after choosing a subscription with sufficient capacity.</p></div>
               </>}
 
               {step === 3 && <>
