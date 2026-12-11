@@ -810,6 +810,11 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
+      <footer className="flex flex-wrap gap-x-5 gap-y-2 px-6 py-5 text-sm text-emerald-800">
+          <Link href="/privacy">Privacy Policy</Link>
+          <Link href="/terms">Terms of Use</Link>
+          <Link href="/delete-account">Delete my account</Link>
+        </footer>
       </main>
     </div>
   );

@@ -182,6 +182,9 @@ export class AuthService {
           authVersion: { increment: 1 }, resetTokenHash: null, resetExpiresAt: null, resetIssuedAt: null,
           fullName: 'Deleted Kassa user',
           phone: null,
+          emailVerificationRequired: false, emailVerifiedAt: null,
+          emailCodeHash: null, emailCodeIssuedAt: null, emailCodeExpiresAt: null,
+          emailCodeAttempts: 0, emailCodeWindowAt: null, emailCodeSends: 0,
         },
       });
       if (claim.count !== 1) throw new ConflictException('Account changed during deletion; please retry');

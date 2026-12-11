@@ -1,0 +1,29 @@
+.page { min-height: 100vh; background: #f8faf9; color: #172b23; }
+.header { display: flex; justify-content: space-between; align-items: center; gap: 16px; background: #fff; border-bottom: 1px solid #dce5de; padding: 18px max(5%, calc((100% - 1040px)/2)); }
+.brand { display: flex; align-items: center; gap: 9px; color: #08402f; font-size: 20px; font-weight: 800; text-decoration: none; }
+.home { color: #0f6e56; font-weight: 600; font-size: 14px; }
+.main { max-width: 900px; margin: auto; padding: 42px 24px 56px; }
+.intro { padding: 30px 0 22px; border-bottom: 1px solid #dce5de; }
+.eyebrow { font-size: 11px; letter-spacing: .12em; font-weight: 700; color: #0f6e56; }
+.intro h1 { font-size: clamp(32px,5vw,50px); font-weight: 750; letter-spacing: -.045em; line-height: 1.15; margin: 10px 0; }
+.intro p { line-height: 1.6; }
+.date { font-size: 13px; color: #59665f; margin-top: 10px; }
+.nav { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 17px 0; font-size: 14px; font-weight: 650; color: #0f6e56; }
+.article { padding: clamp(20px,4vw,40px); background: white; border: 1px solid #dce5de; border-radius: 12px; font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+.article h2 { color: #08402f; font-size: 21px; font-weight: 700; margin: 26px 0 10px; line-height: 1.35; }
+.article h2:first-child { margin-top: 0; }
+.article p { margin: 0 0 14px; }
+.article ul { list-style: disc; padding-left: 22px; margin-bottom: 14px; }
+.article li { margin-bottom: 7px; }
+.article a { color: #0f6e56; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.article a.primary { display: inline-block; background: #08402f; color: white; border-radius: 8px; padding: 10px 16px; text-decoration: none; margin-bottom: 10px; }
+.footer { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px 24px; background: #08402f; color: #e5f3e9; padding: 24px 5%; font-size: 13px; }
+.form { border: 1px solid #dce5de; border-radius: 10px; padding: 18px; background: #f8faf9; }
+.form label { display: block; font-weight: 650; margin: 12px 0 5px; }
+.form input:not([type=checkbox]) { width: 100%; padding: 10px; border: 1px solid #b9cbbf; border-radius: 7px; background: white; }
+.confirm { display: flex !important; align-items: flex-start; gap: 10px; font-weight: 400 !important; line-height: 1.5; }
+.confirm input { margin-top: 4px; }
+.form button { border: 0; border-radius: 7px; padding: 12px 15px; color: white; background: #a12f2f; font-weight: 700; margin-top: 14px; cursor: pointer; }
+.form button:disabled { opacity: .55; cursor: not-allowed; }
+.error { color: #a12f2f; font-weight: 600; }
+@media(max-width: 600px) { .main { padding: 18px 16px 36px; } .intro { padding-top: 16px; } }

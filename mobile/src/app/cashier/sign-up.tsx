@@ -4,6 +4,7 @@ import { SymbolView } from 'expo-symbols';
 import { useRouter } from 'expo-router';
 import { C } from '@/components/kassa-demo/theme';
 import { KButton, KField, KScreen } from '@/components/kassa-demo/ui';
+import { openLegalPage } from '@/components/kassa-demo/legal';
 import {
   useKassaSession, registerMerchantUser, onboardMerchantBusiness,
   type MerchantRegistration, type MerchantBranchDraft, type MerchantStaffDraft,
@@ -61,6 +62,7 @@ export default function SignUp() {
   const [confirmation, setConfirmation] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [confirmationVisible, setConfirmationVisible] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
 
   const [businessName, setBusinessName] = useState('');
   const [businessType, setBusinessType] = useState('');
@@ -93,6 +95,7 @@ export default function SignUp() {
       if (!/^\S+@\S+\.\S+$/.test(email.trim())) return 'Enter a valid email address.';
       if (password.length < 12 || password.length > 128) return 'Use a password of 12–128 characters.';
       if (password !== confirmation) return 'Your passwords do not match.';
+      if (!acceptedTerms) return 'Read the Privacy Policy and accept the Terms of Use before continuing.';
     }
     if (target === 1) {
       if (!businessName.trim() || businessName.trim().length > 150) return 'Enter a business name of up to 150 characters.';
@@ -251,6 +254,15 @@ export default function SignUp() {
               : { ios: 'eye', android: 'visibility', web: 'visibility' }} size={22} tintColor={C.green}/>
           </Pressable>
         </View>
+        <View style={s.legalLinks}>
+          <Pressable accessibilityRole="link" onPress={() => { void openLegalPage('terms'); }}><Text style={s.link}>Terms of Use</Text></Pressable>
+          <Pressable accessibilityRole="link" onPress={() => { void openLegalPage('privacy'); }}><Text style={s.link}>Privacy Policy</Text></Pressable>
+        </View>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acceptedTerms }}
+          onPress={() => setAcceptedTerms(value => !value)} style={s.legalConsent}>
+          <View style={[s.legalBox, acceptedTerms && { backgroundColor: C.green }]}>{acceptedTerms && <Text style={{ color: C.white, fontWeight: '800' }}>✓</Text>}</View>
+          <Text style={s.legalText}>I agree to the Terms of Use and acknowledge the Privacy Policy.</Text>
+        </Pressable>
       </>}
 
       {step === 1 && <>
@@ -369,6 +381,10 @@ export default function SignUp() {
 }
 
 const s = StyleSheet.create({
+  legalLinks: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginBottom: 12 },
+  legalConsent: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
+  legalBox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1, borderColor: C.green, alignItems: 'center', justifyContent: 'center', backgroundColor: C.white },
+  legalText: { flex: 1, color: C.text, fontSize: 13, lineHeight: 20 },
   formBody: { marginBottom: 20 },
   cardTitle: { color: C.title, fontSize: 20, fontWeight: '800', marginBottom: 5 },
   cardHelp: { color: C.muted, fontSize: 14, lineHeight: 20, marginBottom: 23 },
