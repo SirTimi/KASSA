@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useAudioPlayer } from 'expo-audio';
@@ -185,10 +185,11 @@ export default function ScanProduct() {
           ? 'Checking camera permissions…'
           : 'Allow camera access to scan products.'}</Text>
         {!!permission && !permission.granted && <Pressable accessibilityRole="button"
-          onPress={() => { void askPermission(); }} style={s.allowCamera}>
-          <Text style={s.allowText}>Allow camera</Text>
+          onPress={() => { void (permission.canAskAgain ? askPermission() : Linking.openSettings()).catch(() => setError('Unable to open camera permissions. You can enter the barcode manually below.')); }} style={({ pressed }) => [s.allowCamera, pressed && s.pressed]}>
+          <Text style={s.allowText}>{permission.canAskAgain ? 'Allow camera' : 'Open camera settings'}</Text>
         </Pressable>}
       </View>}
+      {permission?.granted && <>
       <View pointerEvents="none" style={s.cameraShade}/>
       <View pointerEvents="none" style={s.frameGuide}>
         <View style={s.cornerTL}/><View style={s.cornerTR}/>
@@ -211,9 +212,10 @@ export default function ScanProduct() {
           </Text>
         </View>
       </View>
+      </>}
     </View>
 
-    <View style={s.cameraActions}>
+    {permission?.granted && <View style={s.cameraActions}>
       <Pressable accessibilityRole="button" accessibilityLabel={torch ? 'Turn off flashlight' : 'Turn on flashlight'}
         disabled={!permission?.granted} onPress={() => setTorch(on => !on)}
         style={[s.roundAction, torch && s.roundActionActive, !permission?.granted && s.inactive]}>
@@ -223,14 +225,14 @@ export default function ScanProduct() {
       <View style={s.scanningStatus}>
         <SymbolView name={{ ios: 'barcode.viewfinder', android: 'barcode_scanner', web: 'barcode_scanner' }}
           size={20} tintColor={SCANNER_MINT}/>
-        <Text style={s.scanningStatusText}>{processing ? 'Searching' : found ? 'Found' : 'Scanning'}</Text>
+        <Text style={s.scanningStatusText}>{processing ? 'Searching' : found ? 'Found' : active && !store.pendingSale ? 'Scanning' : 'Paused'}</Text>
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel="Scan another product"
-        onPress={resumeScan} disabled={processing} style={s.roundAction}>
+        onPress={resumeScan} disabled={processing} style={[s.roundAction, processing && s.inactive]}>
         <SymbolView name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
           size={20} tintColor="#D2DBE6"/>
       </Pressable>
-    </View>
+    </View>}
 
     {error ? <View style={s.messageBox}>
       <Text style={s.errorText}>{error}</Text>
@@ -287,25 +289,25 @@ export default function ScanProduct() {
       </View>
       {cartLines.length ? cartLines.map(({ line, product }) => <View key={line.id} style={s.saleLine}>
         <Text style={s.saleProduct} numberOfLines={2}>{product.name} × {line.quantity}</Text>
-        <Text style={s.lineAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+        <Text style={s.lineAmount}>
           {naira(toKobo(product.price) * line.quantity / 100)}
         </Text>
       </View>) : <Text style={s.emptyCart}>No items added yet. Scan a barcode to begin.</Text>}
       <View style={s.saleDivider}/>
       <View style={s.saleTotalRow}>
         <Text style={s.saleTotalLabel}>Sale total</Text>
-        <Text style={s.saleTotalAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76}
+        <Text style={s.saleTotalAmount}
           accessibilityLabel={'Current sale total ' + naira(store.total)}>{naira(store.total)}</Text>
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel="Proceed to payment"
         disabled={!store.count}
         onPress={() => router.push('/cashier/payment')}
         style={[s.proceedButton, !store.count && s.proceedDisabled]}>
-        <Text style={s.proceedText}>Proceed to payment</Text>
+        <Text style={[s.proceedText, !store.count && s.proceedTextDisabled]}>Proceed to payment</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" disabled={processing} onPress={resumeScan} style={s.scanAnother}>
+      {permission?.granted && <Pressable accessibilityRole="button" disabled={processing} onPress={resumeScan} style={[s.scanAnother, processing && s.inactive]}>
         <Text style={s.scanAnotherText}>Scan another item</Text>
-      </Pressable>
+      </Pressable>}
     </View>
 
     <View style={s.manualSection}>
@@ -328,11 +330,12 @@ const s = StyleSheet.create({
   offlineNoticeTitle: { color: C.greenDark, fontSize: 12, fontWeight: '800', letterSpacing: 0.3 },
   offlineNoticeText: { color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3 },
   cameraFrame: { marginHorizontal: -24, overflow: 'hidden', position: 'relative', backgroundColor: SCANNER_DARK },
-  cameraShade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(12,20,35,0.48)' },
+  cameraShade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(12,20,35,0.12)' },
   noCamera: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center', padding: 25 },
-  noCameraText: { color: '#DCE7ED', textAlign: 'center', fontSize: 14, marginTop: 12, maxWidth: 240 },
-  allowCamera: { backgroundColor: C.green, borderRadius: 7, paddingHorizontal: 18, paddingVertical: 10, marginTop: 17 },
-  allowText: { color: C.white, fontWeight: '800', fontSize: 14 },
+  noCameraText: { color: '#FFFFFF', textAlign: 'center', fontSize: 15, lineHeight: 22, marginTop: 14, maxWidth: 260 },
+  allowCamera: { backgroundColor: SCANNER_MINT, borderRadius: 9, paddingHorizontal: 24, paddingVertical: 14, minHeight: 48, justifyContent: 'center', alignItems: 'center', marginTop: 18 },
+  pressed: { opacity: 0.85 },
+  allowText: { color: SCANNER_DARK, fontWeight: '800', fontSize: 15 },
   frameGuide: { position: 'absolute', left: 27, right: 27, top: 22, bottom: 22 },
   cornerTL: { position: 'absolute', left: 0, top: 0, width: 37, height: 37, borderLeftWidth: 3, borderTopWidth: 3, borderColor: SCANNER_MINT, borderTopLeftRadius: 9 },
   cornerTR: { position: 'absolute', right: 0, top: 0, width: 37, height: 37, borderRightWidth: 3, borderTopWidth: 3, borderColor: SCANNER_MINT, borderTopRightRadius: 9 },
@@ -387,9 +390,10 @@ const s = StyleSheet.create({
   saleTotalLabel: { color: C.title, fontSize: 14, fontWeight: '800' },
   saleTotalAmount: { color: C.green, fontSize: 21, fontWeight: '800', maxWidth: '69%', textAlign: 'right', flexShrink: 1 },
   proceedButton: { borderRadius: 8, backgroundColor: C.green, paddingVertical: 14, alignItems: 'center' },
-  proceedDisabled: { opacity: 0.4 },
-  proceedText: { fontSize: 14, fontWeight: '800', color: C.white },
-  scanAnother: { alignSelf: 'center', paddingVertical: 13 },
+  proceedDisabled: { backgroundColor: '#DCE7E2' },
+  proceedText: { fontSize: 15, fontWeight: '800', color: C.white },
+  proceedTextDisabled: { color: '#455C51' },
+  scanAnother: { alignSelf: 'stretch', alignItems: 'center', paddingVertical: 12, marginTop: 10, borderWidth: 1, borderColor: C.green, borderRadius: 8, minHeight: 44 },
   scanAnotherText: { color: C.green, fontSize: 13, fontWeight: '800' },
   manualSection: { marginTop: 8, marginBottom: 16 },
   manualTitle: { fontSize: 16, fontWeight: '800', color: C.title, marginBottom: 14 },
