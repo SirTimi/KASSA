@@ -143,7 +143,7 @@ export default function CashierHome() {
         </View>
         <View style={s.activityCard}>
           <Text style={s.cardLabel}>Amount received</Text>
-          <Text style={s.activityNumber} adjustsFontSizeToFit minimumFontScale={0.72} numberOfLines={1}>
+          <Text style={s.activityNumber}>
             {dashboard ? naira(Number(dashboard.today.amountReceived)) : loading ? '…' : '—'}
           </Text>
           <Text style={s.today}>Today</Text>
@@ -171,27 +171,6 @@ export default function CashierHome() {
         </Pressable>
       </View> : null}
 
-      <Text style={[s.sectionTitle, s.actionsHeading]}>Quick Actions</Text>
-      <View style={s.actionsRow}>
-        {quickActions.filter(action =>
-          action.label === 'Transactions' ? canViewTransactions :
-          action.label === 'Add product' ? canAddProduct : canSell).map(action => (
-          <Pressable
-            key={action.label}
-            accessibilityRole="button"
-            accessibilityLabel={action.label}
-            style={s.quickAction}
-            onPress={() => go(action.route)}
-          >
-            <View style={s.actionIcon}>
-              <SymbolView name={action.icon} size={19} tintColor={C.green} />
-            </View>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
-              style={s.actionText}>{action.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-
       <View style={[s.sectionHeading, s.recentHeading]}>
         <Text style={s.sectionTitle}>Recent Sales</Text>
         <Pressable
@@ -214,19 +193,40 @@ export default function CashierHome() {
             <Text style={s.saleBadgeText}>TX</Text>
           </View>
           <View style={s.recentDetails}>
-            <Text style={s.recentName} numberOfLines={1}>Sale #{sale.reference.slice(-8).toUpperCase()}</Text>
+            <Text style={s.recentName} numberOfLines={2}>Sale #{sale.reference.slice(-8).toUpperCase()}</Text>
             <Text style={s.recentMeta} numberOfLines={1}>
               {sale.itemCount} {sale.itemCount === 1 ? 'item' : 'items'} • {new Date(sale.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
             </Text>
           </View>
           <View style={s.recentAmountColumn}>
-            <Text style={s.recentAmount} numberOfLines={1}>{naira(Number(sale.total))}</Text>
+            <Text style={s.recentAmount}>{naira(Number(sale.total))}</Text>
             <Text style={[s.paid, sale.status !== 'PAID' && { color: C.muted }]}>
               {saleStatus(sale)}
             </Text>
           </View>
         </Pressable>
       ))}
+
+      <Text style={[s.sectionTitle, s.actionsHeading]}>Quick Actions</Text>
+      <View style={s.actionsRow}>
+        {quickActions.filter(action =>
+          action.label === 'Transactions' ? canViewTransactions :
+          action.label === 'Add product' ? canAddProduct : canSell).map(action => (
+          <Pressable
+            key={action.label}
+            accessibilityRole="button"
+            accessibilityLabel={action.label}
+            style={s.quickAction}
+            onPress={() => go(action.route)}
+          >
+            <View style={s.actionIcon}>
+              <SymbolView name={action.icon} size={19} tintColor={C.green} />
+            </View>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+              style={s.actionText}>{action.label}</Text>
+          </Pressable>
+        ))}
+      </View>
 
       {count > 0 && (
         <Pressable onPress={() => go('/cashier/new-sale')} style={s.resumeSale}>
@@ -264,7 +264,7 @@ const s = StyleSheet.create({
   activityRow: { flexDirection: 'row', gap: 12 },
   activityCard: {
     flex: 1, backgroundColor: C.white, borderColor: C.border,
-    borderWidth: 1, borderRadius: 12, paddingHorizontal: 16,
+    borderWidth: 1, borderRadius: 12, paddingHorizontal: 12,
     paddingVertical: 18, minHeight: 94, justifyContent: 'center',
   },
   cardLabel: { color: C.muted, fontSize: 14 },
@@ -293,11 +293,11 @@ const s = StyleSheet.create({
   },
   saleBadge: { backgroundColor: C.mint, borderRadius: 23, width: 35, height: 35, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   saleBadgeText: { color: C.green, fontSize: 14, fontWeight: '800' },
-  recentDetails: { flex: 1 },
+  recentDetails: { flex: 1, minWidth: 0 },
   recentName: { color: C.title, fontWeight: '800', fontSize: 14 },
   recentMeta: { color: C.faint, fontSize: 14, marginTop: 4 },
-  recentAmountColumn: { alignItems: 'flex-end' },
-  recentAmount: { color: C.title, fontSize: 14, fontWeight: '800' },
+  recentAmountColumn: { alignItems: 'flex-end', flexShrink: 0, maxWidth: '52%', marginLeft: 10 },
+  recentAmount: { color: C.title, fontSize: 14, fontWeight: '800', textAlign: 'right', flexShrink: 1 },
   paid: { color: C.green, fontSize: 14, marginTop: 3 },
   resumeSale: { marginTop: 13, borderWidth: 1, borderColor: C.mintBorder, borderRadius: 11, backgroundColor: C.mint, padding: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   resumeText: { color: C.green, fontSize: 14, fontWeight: '800' },
