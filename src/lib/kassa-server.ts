@@ -130,7 +130,8 @@ export async function authenticatedRead(
     const payload = refresh.body;
     const freshToken = payload && typeof payload === "object" && !Array.isArray(payload)
       ? (payload as Record<string, unknown>).accessToken : null;
-    if (refresh.status !== 200 || typeof freshToken !== "string" || freshToken.length < 30) {
+    // Accept both NestJS's default POST success status and explicit HTTP 200.
+    if ((refresh.status !== 200 && refresh.status !== 201) || typeof freshToken !== "string" || freshToken.length < 30) {
       return NextResponse.json(
         { message: "Could not restore your session right now. Please retry; your remembered login was kept." },
         { status: 503 },

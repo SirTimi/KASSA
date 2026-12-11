@@ -45,7 +45,8 @@ export async function proxy(request: NextRequest) {
       method: "POST",
       body: { refreshToken: remembered },
     });
-    if (result.status === 200 && result.body && typeof result.body === "object" &&
+    // NestJS POST /auth/refresh currently returns 201; also accept 200.
+    if ((result.status === 200 || result.status === 201) && result.body && typeof result.body === "object" &&
         !Array.isArray(result.body)) {
       const body = result.body as Record<string, unknown>;
       const token = body.accessToken;
@@ -78,7 +79,7 @@ export async function proxy(request: NextRequest) {
       return response;
     }
   } catch {
-    // If Render is temporarily unreachable, do not destroy an otherwise
+    // If the backend is temporarily unreachable, do not destroy an otherwise
     // valid remembered login. A later request can retry the refresh.
   }
   return NextResponse.next();
