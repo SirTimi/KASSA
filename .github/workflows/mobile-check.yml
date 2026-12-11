@@ -1,5 +1,10 @@
 name: KASSA Mobile Build Check
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile-check.yml'
   push:
     branches: [main]
     paths:
