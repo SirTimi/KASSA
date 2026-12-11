@@ -11,8 +11,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_KASSA_API_URL": "https://kassa-api-qjl2e6bdaa-ew.a.run.app/api/v1",
-        "EAS_NO_FROZEN_LOCKFILE": "1"
+        "EXPO_PUBLIC_KASSA_API_URL": "https://kassa-api-qjl2e6bdaa-ew.a.run.app/api/v1"
       }
     },
     "preview": {
@@ -22,8 +21,18 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_KASSA_API_URL": "https://kassa-api-qjl2e6bdaa-ew.a.run.app/api/v1",
-        "EAS_NO_FROZEN_LOCKFILE": "1"
+        "EXPO_PUBLIC_KASSA_API_URL": "https://kassa-api-qjl2e6bdaa-ew.a.run.app/api/v1"
+      }
+    },
+    "production": {
+      "distribution": "store",
+      "environment": "production",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_KASSA_API_URL": "https://kassa-api-qjl2e6bdaa-ew.a.run.app/api/v1"
       }
     }
   }

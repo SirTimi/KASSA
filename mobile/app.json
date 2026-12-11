@@ -3,6 +3,7 @@
     "name": "KASSA",
     "slug": "mobile",
     "version": "1.0.0",
+    "owner": "e15technologies",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "mobile",
@@ -51,7 +52,8 @@
       ],
       "expo-secure-store",
       "expo-image",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true,
