@@ -187,18 +187,20 @@ export default function CashierHome() {
       {loading && !dashboard && <Text style={s.emptySales}>Loading recent sales…</Text>}
       {dashboard?.recentSales.map(sale => (
         <Pressable key={sale.id} accessibilityRole="button"
-          accessibilityLabel={'Open sales history. Sale ' + sale.reference}
+          accessibilityLabel={'Open sales history. Sale ' + sale.reference + ', ' + naira(Number(sale.total)) + ', ' + saleStatus(sale)}
           onPress={() => go('/cashier/sales')} style={s.recentCard}>
-          <View style={s.saleBadge}>
-            <Text style={s.saleBadgeText}>TX</Text>
+          <View style={s.recentTop}>
+            <View style={s.saleBadge}>
+              <Text style={s.saleBadgeText}>TX</Text>
+            </View>
+            <View style={s.recentDetails}>
+              <Text style={s.recentName} numberOfLines={2}>Sale #{sale.reference.slice(-8).toUpperCase()}</Text>
+              <Text style={s.recentMeta}>
+                {sale.itemCount} {sale.itemCount === 1 ? 'item' : 'items'} • {new Date(sale.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+              </Text>
+            </View>
           </View>
-          <View style={s.recentDetails}>
-            <Text style={s.recentName} numberOfLines={2}>Sale #{sale.reference.slice(-8).toUpperCase()}</Text>
-            <Text style={s.recentMeta} numberOfLines={1}>
-              {sale.itemCount} {sale.itemCount === 1 ? 'item' : 'items'} • {new Date(sale.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-            </Text>
-          </View>
-          <View style={s.recentAmountColumn}>
+          <View style={s.recentAmountRow}>
             <Text style={s.recentAmount}>{naira(Number(sale.total))}</Text>
             <Text style={[s.paid, sale.status !== 'PAID' && { color: C.muted }]}>
               {saleStatus(sale)}
@@ -287,18 +289,19 @@ const s = StyleSheet.create({
   recentHeading: { marginTop: 31 },
   viewAll: { color: C.green, fontSize: 14, fontWeight: '700' },
   recentCard: {
-    flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.border,
-    backgroundColor: C.white, borderRadius: 11, paddingVertical: 16,
-    paddingHorizontal: 11, marginBottom: 9,
+    borderWidth: 1, borderColor: C.border,
+    backgroundColor: C.white, borderRadius: 11, paddingVertical: 14,
+    paddingHorizontal: 14, marginBottom: 9,
   },
+  recentTop: { flexDirection: 'row', alignItems: 'center', gap: 0 },
   saleBadge: { backgroundColor: C.mint, borderRadius: 23, width: 35, height: 35, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   saleBadgeText: { color: C.green, fontSize: 14, fontWeight: '800' },
   recentDetails: { flex: 1, minWidth: 0 },
   recentName: { color: C.title, fontWeight: '800', fontSize: 14 },
   recentMeta: { color: C.faint, fontSize: 14, marginTop: 4 },
-  recentAmountColumn: { alignItems: 'flex-end', flexShrink: 0, maxWidth: '52%', marginLeft: 10 },
-  recentAmount: { color: C.title, fontSize: 14, fontWeight: '800', textAlign: 'right', flexShrink: 1 },
-  paid: { color: C.green, fontSize: 14, marginTop: 3 },
+  recentAmountRow: { alignSelf: 'stretch', marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderColor: C.border },
+  recentAmount: { alignSelf: 'stretch', color: C.title, fontSize: 18, fontWeight: '800', textAlign: 'right', paddingRight: 4 },
+  paid: { color: C.green, fontSize: 13, marginTop: 4, textAlign: 'right', paddingRight: 4 },
   resumeSale: { marginTop: 13, borderWidth: 1, borderColor: C.mintBorder, borderRadius: 11, backgroundColor: C.mint, padding: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   resumeText: { color: C.green, fontSize: 14, fontWeight: '800' },
   resumeArrow: { color: C.green, fontSize: 24 },
