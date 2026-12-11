@@ -15,8 +15,22 @@ export async function DELETE(request: NextRequest) {
   catch { return NextResponse.json({ message: "Invalid JSON" }, { status: 400 }); }
 
   try {
+    let body = input;
+    if (input && typeof input === "object" && !Array.isArray(input) && "expectedUserId" in input) {
+      const { expectedUserId, ...details } = input as Record<string, unknown>;
+      if (typeof expectedUserId !== "string" || !expectedUserId) {
+        return NextResponse.json({ message: "Confirm your signed-in account again." }, { status: 400 });
+      }
+      const current = await forwardToBackend("/auth/me", { token });
+      if (current.status !== 200) return NextResponse.json(current.body, { status: current.status });
+      if (!current.body || typeof current.body !== "object" || !("id" in current.body) ||
+          current.body.id !== expectedUserId) {
+        return NextResponse.json({ message: "The signed-in account has changed. Refresh and check your account before deleting." }, { status: 409 });
+      }
+      body = details;
+    }
     const result = await forwardToBackend("/auth/me", {
-      method: "DELETE", token, body: input,
+      method: "DELETE", token, body,
     });
     const response = NextResponse.json(result.body, {
       status: result.status,

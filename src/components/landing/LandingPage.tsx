@@ -268,7 +268,7 @@ export default function LandingPage() {
           <div><Logo height={32} width={120} /><p>Business management software<br />for Nigerian retailers.</p></div>
           <div><h3>Product</h3><a href="#features">Features</a><a href="#businesses">Business types</a><a href="#pricing">Pricing</a></div>
           <div><h3>Get started</h3><a href="#how-it-works">How it works</a><Link href="/sign-up">Create account</Link><Link href="/login">Log in</Link></div>
-          <div><h3>Help</h3><a href="#faq">Frequently asked questions</a><Link href="/login">Sign in for support <ArrowUpRight size={13} /></Link></div>
+          <div><h3>Help</h3><a href="#faq">Frequently asked questions</a><Link href="/login">Sign in for support <ArrowUpRight size={13} /></Link><Link href="/privacy">Privacy Policy</Link><Link href="/terms">Terms of Use</Link><Link href="/delete-account">Delete account</Link></div>
         </div>
         <div className={styles.footerBottom}><span>© {new Date().getFullYear()} KASSA.</span><span>Made for Nigerian businesses.</span><a href="#top">Back to top ↑</a></div>
       </footer>

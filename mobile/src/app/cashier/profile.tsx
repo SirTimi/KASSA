@@ -8,6 +8,7 @@ import { canAccess } from '@/components/kassa-demo/access';
 import { getOfflineSales } from '@/components/kassa-demo/offline-cash';
 import { C, naira } from '@/components/kassa-demo/theme';
 import { KScreen } from '@/components/kassa-demo/ui';
+import { openLegalPage } from '@/components/kassa-demo/legal';
 
 const accountLinks = [
   { title: 'Switch branch', route: '/cashier/switch-branch', icon: { ios: 'building.2', android: 'store', web: 'store' } },
@@ -158,6 +159,26 @@ function ProfileContent() {
           Alert.alert('Notification preference', 'Preference saved on this device.');
         }} trackColor={{ false: C.border, true: '#9CCAB8' }} thumbColor={notifications ? C.green : '#FFFFFF'} />
       </View>
+    </View>
+
+    <Text style={s.groupLabel}>LEGAL & PRIVACY</Text>
+    <View style={s.group}>
+      {([
+        { title: 'Privacy Policy', page: 'privacy' },
+        { title: 'Terms of Use', page: 'terms' },
+        { title: 'Delete my account', page: 'delete-account' },
+      ] as const).map(item => <Pressable key={item.page} accessibilityRole="link" style={s.row}
+        onPress={() => {
+          if (item.page === 'delete-account') {
+            Alert.alert('Before account deletion', 'Sync all offline sales on every device, resolve pending payments and transfer business access if needed. The account deletion page opens in your browser.', [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Continue', onPress: () => { void openLegalPage(item.page); } },
+            ]);
+          } else void openLegalPage(item.page);
+        }}>
+        <Text style={[s.rowText, item.page === 'delete-account' && { color: C.danger }]}>{item.title}</Text>
+        <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={17} tintColor={C.faint}/>
+      </Pressable>)}
     </View>
 
     <Text style={s.groupLabel}>SUPPORT</Text>

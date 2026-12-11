@@ -15,6 +15,7 @@ import {
 } from "react-native";
 import {SymbolView} from "expo-symbols";
 import { supportsRememberedLogin, useKassaSession } from '@/components/kassa-demo/api';
+import { openLegalPage } from '@/components/kassa-demo/legal';
 
 export default function LoginScreen() {
     const[showPassword, setShowPassword] =useState(false);
@@ -193,6 +194,11 @@ export default function LoginScreen() {
 
 </View>
   
+<View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 14, marginTop: 20 }}>
+  <Pressable accessibilityRole="link" onPress={() => { void openLegalPage('privacy'); }}><Text style={styles.forgotPassword}>Privacy Policy</Text></Pressable>
+  <Pressable accessibilityRole="link" onPress={() => { void openLegalPage('terms'); }}><Text style={styles.forgotPassword}>Terms of Use</Text></Pressable>
+  <Pressable accessibilityRole="link" onPress={() => { void openLegalPage('delete-account'); }}><Text style={styles.forgotPassword}>Delete account</Text></Pressable>
+</View>
 {/* Login Screen Footer */}
 <Text style={styles.footer}>
   © Kassa <View style={styles.dot} /> Secure cashier access
