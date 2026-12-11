@@ -106,7 +106,7 @@ export default function SignUp() {
       }
     }
     if (target === 2) {
-      if (!branches.length || branches.length > 20) return 'Set up between 1 and 20 branches.';
+      if (branches.length !== 1) return 'Start with one branch. Add more after selecting an eligible subscription.';
       if (branches.some(branch => !branch.name.trim() || branch.name.trim().length > 120 ||
         branch.address.trim().length > 300 || branch.phone.trim().length > 32)) {
         return 'Each branch needs a valid name. Check the address and phone lengths.';
@@ -186,7 +186,8 @@ export default function SignUp() {
       }
       await onboardMerchantBusiness(details);
       const scopes = await session.signIn(details.email, details.password);
-      if (scopes.length === 1) router.replace('/cashier');
+      if (scopes.length === 1 && scopes[0].myRole === 'Owner') router.replace('/cashier/subscription');
+      else if (scopes.length === 1) router.replace('/cashier');
       else router.replace('/login');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not complete business setup.');
@@ -280,8 +281,8 @@ export default function SignUp() {
       </>}
 
       {step === 2 && <>
-        <Text style={s.cardTitle}>Add your branch locations</Text>
-        <Text style={s.cardHelp}>Start with your main branch. You can add more anytime.</Text>
+        <Text style={s.cardTitle}>Set up your main branch</Text>
+        <Text style={s.cardHelp}>Start with one branch. Additional locations can be added after setup if your subscription includes them.</Text>
         {branches.map((branch, index) => (
           <View key={index} style={s.nestedCard}>
             <View style={s.branchHeader}>
@@ -302,11 +303,7 @@ export default function SignUp() {
               keyboardType="phone-pad" placeholder="+234..."/>
           </View>
         ))}
-        <Pressable accessibilityRole="button" disabled={branches.length >= 20}
-          onPress={() => setBranches(current => [...current, { name: '', address: '', phone: '' }])}
-          style={s.addLink}>
-          <Text style={s.link}>＋ Add another branch</Text>
-        </Pressable>
+        <View style={s.info}><Text style={s.infoText}>Additional branches are available with eligible paid plans. Set up your main branch first.</Text></View>
       </>}
 
       {step === 3 && <>
