@@ -87,3 +87,56 @@ test('a success response without a valid token cannot restore a session', async 
   assert.equal(p.cookies.get(SESSION_COOKIE), undefined);
   assert.equal(r.cookies.get(SESSION_COOKIE), undefined);
 });
+
+
+// Registration has a longer budget for a cold API instance, but unrelated calls
+// keep the existing 15-second timeout. Never replay a timed-out account write.
+const { POST: authPost } = loadSource('src/app/api/auth/[action]/route.ts', { '@/lib/kassa-server': server });
+const registrationRequest = () => new NextRequest('http://localhost:3000/api/auth/register', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email: 'owner@example.test', fullName: 'Test owner', password: 'test-only-password' }),
+});
+test('registration allows 30 seconds and returns only safe account details', async t => {
+  const timers = [];
+  const signal = new AbortController().signal;
+  t.mock.method(AbortSignal, 'timeout', ms => { timers.push(ms); return signal; });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.ok(url.endsWith('/auth/register'));
+    assert.equal(options.signal, signal);
+    return json({ accessToken: token, emailVerificationRequired: false }, 201);
+  });
+  const response = await authPost(registrationRequest(), { params: Promise.resolve({ action: 'register' }) });
+  assert.deepEqual(timers, [30000]);
+  assert.equal(response.status, 201);
+  assert.deepEqual(await response.json(), { emailVerificationRequired: false });
+  assert.equal(response.cookies.get(SESSION_COOKIE)?.httpOnly, true);
+});
+test('ambiguous registration failure tells user to sign in without replaying the request', async t => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => { calls++; throw new DOMException('timeout', 'TimeoutError'); });
+  const response = await authPost(registrationRequest(), { params: Promise.resolve({ action: 'register' }) });
+  assert.equal(calls, 1);
+  assert.equal(response.status, 502);
+  const body = await response.json();
+  assert.equal(body.code, 'REGISTRATION_UNCONFIRMED');
+  assert.match(body.message, /signing in/);
+  assert.doesNotMatch(body.message, /NestJS/);
+  assert.equal(response.cookies.get(SESSION_COOKIE), undefined);
+});
+test('default API request keeps 15-second timeout and production error is customer-friendly', async t => {
+  const timers = [];
+  t.mock.method(AbortSignal, 'timeout', ms => { timers.push(ms); return new AbortController().signal; });
+  t.mock.method(globalThis, 'fetch', async () => json({ status: 'ok' }, 200));
+  await server.forwardToBackend('/health');
+  assert.deepEqual(timers, [15000]);
+  assert.doesNotMatch((await server.upstreamError().json()).message, /NestJS/);
+});
+test('profit subscription message is distinguished from permissions and other failures', () => {
+  const { profitAccessError } = loadSource('src/lib/profit-access.ts');
+  const subscription = { message: 'Gross-profit overview requires a higher active KASSA subscription plan.' };
+  assert.equal(profitAccessError(403, subscription), 'subscription');
+  assert.equal(profitAccessError(403, { message: 'Access denied' }), 'permission');
+  assert.equal(profitAccessError(403, { code: 'EMAIL_VERIFICATION_REQUIRED' }), 'permission');
+  assert.equal(profitAccessError(502, subscription), 'unavailable');
+  assert.equal(profitAccessError(403, null), 'permission');
+});

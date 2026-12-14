@@ -9,7 +9,7 @@ export type ApiResult = { status: number; body: unknown };
 
 export async function forwardToBackend(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; token?: string } = {},
+  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; token?: string; timeoutMs?: number } = {},
 ): Promise<ApiResult> {
   const response = await fetch(`${BACKEND_URL}/api/v1${path}`, {
     method: options.method ?? "GET",
@@ -19,7 +19,7 @@ export async function forwardToBackend(
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
   });
 
   const body: unknown = await response.json().catch(() => ({
@@ -30,7 +30,7 @@ export async function forwardToBackend(
 
 export function upstreamError(): NextResponse {
   return NextResponse.json(
-    { message: "Cannot reach the Kassa backend. Make sure NestJS is running." },
+    { message: "KASSA is temporarily unavailable. Please try again shortly." },
     { status: 502 },
   );
 }

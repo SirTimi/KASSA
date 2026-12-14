@@ -6,7 +6,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChartColumn, Eye, EyeOff, Lock, Mail, Package, Phone, User, Users } from "lucide-react";
-import { kassaPost } from "@/lib/kassa-client";
+import { KassaRequestError, kassaPost } from "@/lib/kassa-client";
 import styles from "./signup.module.css";
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
@@ -63,7 +63,9 @@ export default function SignUpPage() {
       if (registration.emailVerificationRequired) window.location.replace("/verify-email?send=1");
       else router.replace("/onboarding");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Registration failed. Please try again.");
+      setError(cause instanceof KassaRequestError && cause.status < 500
+        ? cause.message
+        : "We could not confirm your account creation. Try signing in with your email and password before registering again.");
       inFlight.current = false;
       setSubmitting(false);
     }
