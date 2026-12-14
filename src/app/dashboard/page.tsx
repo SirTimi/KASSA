@@ -365,7 +365,7 @@ export default function DashboardPage() {
                 : profitNeedsPlan ? (isBusinessOwner ? "Available on eligible paid plans." : "Ask your business owner about upgrading.")
                 : profitError || (profit?.missingCostUnits ? "Enter missing product costs" : "Based on current cost prices")}
               subtitleClass="text-[#70798A]"
-              action={profitNeedsPlan && isBusinessOwner ? <Link href="/settings" className="mt-2 inline-block text-xs font-semibold text-[#08745F]">View subscription plans</Link> : undefined}
+              action={profitNeedsPlan && isBusinessOwner ? <Link href="/settings?billing=plans" className="mt-2 inline-block text-xs font-semibold text-[#08745F]">View subscription plans</Link> : undefined}
             />}
 
             <StatCard
