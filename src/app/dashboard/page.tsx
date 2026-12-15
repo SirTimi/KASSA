@@ -17,6 +17,7 @@ import KassaSidebar from "@/components/KassaSidebar";
 import { getInventoryContext, formatNaira } from "@/lib/inventory-client";
 import { listSales, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
 import { hasBusinessAccess, selectedBusiness, type BusinessAccess } from "@/lib/kassa-permissions";
+import { profitAccessError } from "@/lib/profit-access";
 
 type MerchantBranch = { id: string; name: string; isActive: boolean };
 type MerchantBusiness = BusinessAccess;
@@ -65,6 +66,8 @@ export default function DashboardPage() {
   const [canViewProfit, setCanViewProfit] = useState(false);
   const [profit, setProfit] = useState<{ estimatedGrossProfit: string | null; missingCostUnits: number } | null>(null);
   const [profitError, setProfitError] = useState("");
+  const [profitNeedsPlan, setProfitNeedsPlan] = useState(false);
+  const [isBusinessOwner, setIsBusinessOwner] = useState(false);
   useEffect(() => {
     fetch("/api/auth/me", { cache: "no-store" })
       .then((response) => response.ok ? response.json() : null)
@@ -92,7 +95,8 @@ export default function DashboardPage() {
         const viewProfit = hasBusinessAccess(current, "View financial overview");
         if (!viewSales) { setSales([]); setSalesError(""); }
         if (!manageSales || viewSales) setMyActivity(null);
-        if (!viewProfit) { setProfit(null); setProfitError(""); }
+        if (!viewProfit) { setProfit(null); setProfitError(""); setProfitNeedsPlan(false); }
+        setIsBusinessOwner(current.myRole === "Owner");
         setCanViewSales(viewSales);
         setCanManageSales(manageSales);
         setCanManageCustomers(hasBusinessAccess(current, "Manage customers"));
@@ -177,18 +181,26 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!canViewProfit) return;
     let live = true;
+    let requestNumber = 0;
     const loadProfit = async () => {
       if (!live) return;
+      const request = ++requestNumber;
+      setProfit(null); setProfitError(""); setProfitNeedsPlan(false);
       try {
         const context = await getInventoryContext();
         const query = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
         const response = await fetch("/api/reports/profit-today?" + query.toString(), { cache: "no-store" });
         const data: unknown = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(response.status === 403 ? "Access denied" : "Profit estimate unavailable");
+        if (!live || request !== requestNumber) return;
+        if (!response.ok) {
+          const reason = profitAccessError(response.status, data);
+          if (reason === "subscription") { setProfitNeedsPlan(true); return; }
+          throw new Error(reason === "permission" ? "Financial overview access required" : "Profit estimate unavailable");
+        }
         if (!data || typeof data !== "object" || !("estimatedGrossProfit" in data)) throw new Error("Invalid profit response");
-        if (live) { setProfit(data as { estimatedGrossProfit: string | null; missingCostUnits: number }); setProfitError(""); }
+        setProfit(data as { estimatedGrossProfit: string | null; missingCostUnits: number });
       } catch (cause) {
-        if (live) { setProfit(null); setProfitError(cause instanceof Error ? cause.message : "Profit unavailable"); }
+        if (live && request === requestNumber) { setProfit(null); setProfitError(cause instanceof Error ? cause.message : "Profit unavailable"); }
       }
     };
     void loadProfit();
@@ -347,11 +359,13 @@ export default function DashboardPage() {
             {canViewProfit && <StatCard
               title="Estimated gross profit"
               value={!canViewProfit ? "Restricted"
-                : profitError ? "Unavailable" : !profit ? "Loading…"
+                : profitNeedsPlan ? "Premium feature" : profitError ? "Unavailable" : !profit ? "Loading…"
                 : profit.estimatedGrossProfit === null ? "—" : formatNaira(profit.estimatedGrossProfit)}
               subtitle={!canViewProfit ? "Reports permission required"
+                : profitNeedsPlan ? (isBusinessOwner ? "Available on eligible paid plans." : "Ask your business owner about upgrading.")
                 : profitError || (profit?.missingCostUnits ? "Enter missing product costs" : "Based on current cost prices")}
               subtitleClass="text-[#70798A]"
+              action={profitNeedsPlan && isBusinessOwner ? <Link href="/settings?billing=plans" className="mt-2 inline-block text-xs font-semibold text-[#08745F]">View subscription plans</Link> : undefined}
             />}
 
             <StatCard
@@ -555,12 +569,14 @@ function StatCard({
   subtitle,
   valueClass = "",
   subtitleClass = "",
+  action,
 }: {
   title: string;
   value: string;
   subtitle: string;
   valueClass?: string;
   subtitleClass?: string;
+  action?: React.ReactNode;
 }) {
   return (
     <div className="min-h-[113px] rounded-[12px] border border-[#DFE3E8] bg-white px-5 py-5 sm:px-6">
@@ -573,6 +589,7 @@ function StatCard({
       </p>
 
       <p className={`mt-0 text-[12px] ${subtitleClass}`}>{subtitle}</p>
+      {action}
     </div>
   );
 }

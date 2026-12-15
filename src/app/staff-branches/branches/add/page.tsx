@@ -39,7 +39,7 @@ export default function AddBranchPage() {
     if (saving || !businessId) return;
     if (!form.name.trim() || !form.code.trim() || !form.address.trim() ||
         !form.city.trim() || !form.state.trim()) {
-      setError("Fill in the branch name, code, address, city and state.");
+      setError("Fill in the branch name, code, address, city and region.");
       return;
     }
     setSaving(true);
@@ -178,24 +178,26 @@ export default function AddBranchPage() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                    State <span className="text-red-500">*</span>
+                    State / region <span className="text-red-500">*</span>
                   </label>
-                  <select
+                  <input
                     value={form.state}
                     onChange={(e) => handleChange("state", e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-lg border border-gray-200 text-sm bg-white text-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-700"
-                  >
-                    <option value="">Select state</option>
-                    <option value="FCT">FCT (Abuja)</option>
-                    <option value="Lagos">Lagos</option>
-                    <option value="Kano">Kano</option>
-                    <option value="Rivers">Rivers</option>
-                    {["Abia","Adamawa","Akwa Ibom","Anambra","Bauchi","Bayelsa","Benue","Borno",
+                    list="branch-regions"
+                    maxLength={80}
+                    placeholder="e.g. Lagos or London, United Kingdom"
+                    className="w-full px-4 py-2.5 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  />
+                  <datalist id="branch-regions">
+                    {["FCT","Lagos","Kano","Rivers","Abia","Adamawa","Akwa Ibom","Anambra","Bauchi","Bayelsa","Benue","Borno",
                       "Cross River","Delta","Ebonyi","Edo","Ekiti","Enugu","Gombe","Imo","Jigawa",
                       "Kaduna","Katsina","Kebbi","Kogi","Kwara","Nasarawa","Niger","Ogun","Ondo",
-                      "Osun","Oyo","Plateau","Sokoto","Taraba","Yobe","Zamfara"].map((state) =>
-                      <option key={state} value={state}>{state}</option>)}
-                  </select>
+                      "Osun","Oyo","Plateau","Sokoto","Taraba","Yobe","Zamfara",
+                      "United Kingdom","England, United Kingdom","Scotland, United Kingdom",
+                      "Wales, United Kingdom","Northern Ireland, United Kingdom"].map(region =>
+                      <option key={region} value={region}/>)}
+                  </datalist>
+                  <p className="mt-1 text-xs text-gray-500">For international addresses, include the country in the region. Currency and billing remain in NGN.</p>
                 </div>
               </div>
  

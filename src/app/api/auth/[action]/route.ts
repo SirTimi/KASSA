@@ -24,12 +24,12 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     if (action === "send-email-code" || action === "verify-email") {
       const token = sessionToken(request);
       if (!token) return unauthorized();
-      const { status, body } = await forwardToBackend("/auth/" + action, { method: "POST", token, body: input });
+      const { status, body } = await forwardToBackend("/auth/" + action, { method: "POST", token, body: input, timeoutMs: 30_000 });
       return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
     }
     const backendPath = action === "register-invite"
       ? "/staff-branches/invitations/register" : "/auth/" + action;
-    const { status, body } = await forwardToBackend(backendPath, { method: "POST", body: input });
+    const { status, body } = await forwardToBackend(backendPath, { method: "POST", body: input, timeoutMs: 30_000 });
     if (status < 200 || status >= 300) {
       return NextResponse.json(body, { status });
     }
@@ -98,6 +98,14 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     }
     return response;
   } catch {
+    // A timed-out registration can still commit on the backend. Never retry
+    // a write automatically or claim the account was not created.
+    if (action === "register" || action === "register-invite") {
+      return NextResponse.json({
+        code: "REGISTRATION_UNCONFIRMED",
+        message: "We could not confirm your account creation. Try signing in with your email and password before registering again.",
+      }, { status: 502, headers: { "Cache-Control": "no-store" } });
+    }
     return upstreamError();
   }
 }

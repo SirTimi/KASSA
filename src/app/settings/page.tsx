@@ -88,7 +88,8 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: () =
 
 export default function SettingsPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const billingReturn = new URLSearchParams(useBrowserSearch()).get("billing") === "return";
+  const billingQuery = new URLSearchParams(useBrowserSearch()).get("billing");
+  const billingReturn = billingQuery === "return" || billingQuery === "plans";
   const [sectionChoice, setSection] = useState<Section | null>(null);
   const section = sectionChoice ?? (billingReturn ? "Subscription & Billing" : "Business profile");
   const [isOwner, setIsOwner] = useState(false);

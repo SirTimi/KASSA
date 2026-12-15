@@ -523,7 +523,7 @@ export default function StaffBranchPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {([
                     ["name", "Branch name"], ["code", "Branch code"], ["phone", "Phone number"],
-                    ["address", "Address"], ["city", "City"], ["state", "State"],
+                    ["address", "Address"], ["city", "City"], ["state", "State / region"],
                   ] as const).map(([key, label]) => (
                     <label key={key} className="text-sm text-gray-700">{label}
                       <input value={branchDraft[key]} maxLength={key === "address" ? 250 : 120}
