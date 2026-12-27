@@ -79,12 +79,18 @@ model User {
   supportThreads SupportThread[] @relation("SupportRequester")
   supportMessages SupportMessage[] @relation("SupportAuthor")
   disputesSubmitted SaleDispute[] @relation("DisputeRequester")
+  stockMovements  StockMovement[]      @relation("StockMovementAuthor")
+  priceChanges    ProductPriceChange[] @relation("PriceChangeAuthor")
 }
 
 model AuthSession {
   id        String    @id @default(uuid()) @db.Uuid
   userId    String    @db.Uuid
   tokenHash String    @unique
+  // Rotation: the token handed out at the last refresh, and the one it retired.
+  nextTokenHash      String?   @unique
+  previousTokenHash  String?
+  previousValidUntil DateTime?
   createdAt DateTime  @default(now())
   expiresAt DateTime
   revokedAt DateTime?
@@ -92,6 +98,7 @@ model AuthSession {
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([previousTokenHash])
 }
 
 model Business {
@@ -105,6 +112,8 @@ model Business {
   settlementAccountLast4 String?
   // Highest discount (percent of subtotal) staff may give; the owner is not limited.
   maxDiscountPercent Int @default(10)
+  // Set from the client's key so a retried onboarding returns the same business.
+  onboardingRequestId String? @unique @db.Uuid
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
   memberships BusinessMembership[]
@@ -287,6 +296,7 @@ model Product {
   category          Category?       @relation(fields: [categoryId], references: [id])
   stock             StockBalance[]
   movements         StockMovement[]
+  priceChanges      ProductPriceChange[]
   saleItems         SaleItem[]
 
   @@unique([businessId, sku])
@@ -314,11 +324,28 @@ model StockMovement {
   reason    StockMovementReason
   reference String?
   note      String?
+  createdById String?           @db.Uuid
   createdAt DateTime            @default(now())
   product   Product             @relation(fields: [productId], references: [id])
   branch    Branch              @relation(fields: [branchId], references: [id])
+  createdBy User?               @relation("StockMovementAuthor", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([productId, branchId, createdAt])
+}
+
+model ProductPriceChange {
+  id              String   @id @default(uuid()) @db.Uuid
+  productId       String   @db.Uuid
+  changedById     String?  @db.Uuid
+  oldSellingPrice Decimal  @db.Decimal(14, 2)
+  newSellingPrice Decimal  @db.Decimal(14, 2)
+  oldCostPrice    Decimal? @db.Decimal(14, 2)
+  newCostPrice    Decimal? @db.Decimal(14, 2)
+  createdAt       DateTime @default(now())
+  product         Product  @relation(fields: [productId], references: [id])
+  changedBy       User?    @relation("PriceChangeAuthor", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt])
 }
 
 model Customer {

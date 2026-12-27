@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { mutateInventoryProduct, type InventoryContext, type InventoryProduct } from "@/lib/inventory-client";
+import { useEffect, useState } from "react";
+import {
+  formatNaira, getProductHistory, mutateInventoryProduct,
+  type InventoryContext, type InventoryProduct, type ProductHistory,
+} from "@/lib/inventory-client";
 
 type Props = {
   product: InventoryProduct;
@@ -16,8 +19,63 @@ const actionClass = "rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-semibold
 const secondaryClass = "rounded-lg border border-gray-200 px-4 py-2.5 text-sm text-gray-700 disabled:opacity-50";
 const moneyPattern = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/;
 
+const MOVEMENT_LABELS: Record<string, string> = {
+  RESTOCK: "Restock", ADJUSTMENT: "Stock correction", INITIAL_STOCK: "Opening stock",
+  SALE: "Sale", SALE_REVERSAL: "Returned to stock",
+};
+
+/** Who changed this product's stock and prices. Read-only. */
+function ProductHistoryPanel({ product, context }: { product: InventoryProduct; context: InventoryContext }) {
+  const [history, setHistory] = useState<ProductHistory | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    getProductHistory(context, product.id)
+      .then((data) => { if (active) setHistory(data); })
+      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Unable to load history."); });
+    return () => { active = false; };
+  }, [context, product.id]);
+  const when = (value: string) => new Date(value).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" });
+  if (error) return <p role="alert" className="text-sm text-red-700">{error}</p>;
+  if (!history) return <p className="text-sm text-gray-500">Loading history…</p>;
+  return <div className="space-y-5 text-sm">
+    <section>
+      <h3 className="font-semibold text-gray-900">Price changes</h3>
+      {history.priceChanges.length === 0 ? <p className="mt-1 text-gray-500">No price changes recorded yet.</p> :
+        <ul className="mt-2 divide-y divide-gray-100">
+          {history.priceChanges.map((change) => <li key={change.id} className="py-2">
+            <p className="text-gray-900">
+              {change.oldSellingPrice !== change.newSellingPrice &&
+                <>Selling price {formatNaira(change.oldSellingPrice)} → {formatNaira(change.newSellingPrice)}. </>}
+              {change.oldCostPrice !== change.newCostPrice &&
+                <>Cost price {change.oldCostPrice === null ? "not set" : formatNaira(change.oldCostPrice)} → {change.newCostPrice === null ? "not set" : formatNaira(change.newCostPrice)}.</>}
+            </p>
+            <p className="text-xs text-gray-500">{when(change.createdAt)} · {change.by ?? "Not recorded"}</p>
+          </li>)}
+        </ul>}
+    </section>
+    <section>
+      <h3 className="font-semibold text-gray-900">Stock changes in this branch</h3>
+      {history.movements.length === 0 ? <p className="mt-1 text-gray-500">No stock changes recorded yet.</p> :
+        <ul className="mt-2 divide-y divide-gray-100">
+          {history.movements.map((move) => <li key={move.id} className="py-2">
+            <p className="text-gray-900">
+              <b>{move.delta > 0 ? "+" + move.delta : move.delta}</b> · {MOVEMENT_LABELS[move.reason] ?? move.reason}
+              {move.reference ? " · " + move.reference : ""}
+            </p>
+            {move.note && <p className="text-xs text-gray-600">{move.note}</p>}
+            <p className="text-xs text-gray-500">
+              {when(move.createdAt)} · {move.by ?? (move.reason === "SALE" || move.reason === "SALE_REVERSAL" ? "See the sale" : "Not recorded")}
+            </p>
+          </li>)}
+        </ul>}
+      <p className="mt-2 text-xs text-gray-500">Showing the latest 100 of each. Entries from before this was added have no name.</p>
+    </section>
+  </div>;
+}
+
 export default function ProductManagement({ product, context, categories, onClose, onSaved }: Props) {
-  const [mode, setMode] = useState<"edit" | "stock">( "edit");
+  const [mode, setMode] = useState<"edit" | "stock" | "history">( "edit");
   const [form, setForm] = useState({
     name: product.name, sku: product.sku, barcode: product.barcode ?? "",
     categoryId: product.categoryId ?? "", brand: product.brand ?? "", unit: product.unit ?? "",
@@ -64,8 +122,9 @@ export default function ProductManagement({ product, context, categories, onClos
         <div className="my-4 flex flex-wrap gap-2">
           <button type="button" disabled={busy} className={mode === "edit" ? actionClass : secondaryClass} onClick={() => { setMode("edit"); setError(""); }}>Edit details</button>
           <button type="button" disabled={busy} className={mode === "stock" ? actionClass : secondaryClass} onClick={() => { setMode("stock"); setError(""); }}>Correct stock</button>
+          <button type="button" disabled={busy} className={mode === "history" ? actionClass : secondaryClass} onClick={() => { setMode("history"); setError(""); }}>History</button>
         </div>
-        {mode === "edit" ? <form onSubmit={e => { e.preventDefault(); saveDetails(); }} className="space-y-3">
+        {mode === "history" ? <ProductHistoryPanel product={product} context={context}/> : mode === "edit" ? <form onSubmit={e => { e.preventDefault(); saveDetails(); }} className="space-y-3">
           <p className="text-xs text-gray-500">Product details apply across all branches.</p>
           {fields.map(([key, label, maxLength]) => <label key={key} className="block text-sm font-medium text-gray-700">{label}
             <input disabled={busy} className={fieldClass} maxLength={maxLength} value={form[key]} onChange={e => setForm(v => ({ ...v, [key]: e.target.value }))}/>

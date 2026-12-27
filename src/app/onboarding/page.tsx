@@ -40,6 +40,20 @@ const businessTypes = [
 
 const roles = ["Cashier", "Branch manager", "Admin", "Owner"];
 
+const ONBOARDING_REQUEST_KEY = "kassa_onboarding_request";
+/** One key per business setup, kept for this tab until the setup succeeds. */
+function onboardingRequestId(): string {
+  try {
+    const saved = sessionStorage.getItem(ONBOARDING_REQUEST_KEY);
+    if (saved && /^[0-9a-f-]{36}$/i.test(saved)) return saved;
+    const created = crypto.randomUUID();
+    sessionStorage.setItem(ONBOARDING_REQUEST_KEY, created);
+    return created;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
 export default function OnboardingPage() {
   const router = useRouter();
   const [step, setStep] = useState(1);
@@ -171,6 +185,9 @@ export default function OnboardingPage() {
     try {
       const business = await kassaPost<{ id: string; branches: { id: string; name: string }[] }>("/api/businesses/onboarding", {
         expectedUserId: originalUser.current.id,
+        // The same key is sent on every retry, so a slow first attempt that
+        // did succeed is returned instead of creating a second business.
+        clientRequestId: onboardingRequestId(),
         businessName: businessName.trim(),
         businessType: businessType || undefined,
         registeredName: registeredName.trim() || undefined,
@@ -190,6 +207,7 @@ export default function OnboardingPage() {
         })),
       });
       try { sessionStorage.removeItem("kassa_onboarding_prefill"); } catch { /* Setup has already been saved. */ }
+      try { sessionStorage.removeItem(ONBOARDING_REQUEST_KEY); } catch { /* A new setup will make a new key. */ }
       // The business now exists. Billing can use its real ID; do not repeat
       // onboarding just because checkout is unavailable or interrupted.
       try {

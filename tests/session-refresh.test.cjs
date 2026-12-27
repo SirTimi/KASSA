@@ -140,3 +140,47 @@ test('profit subscription message is distinguished from permissions and other fa
   assert.equal(profitAccessError(502, subscription), 'unavailable');
   assert.equal(profitAccessError(403, null), 'permission');
 });
+
+// ---- Refresh-token rotation ----
+const replacement = 'replacement-refresh-token-0123456789abcdef-0123456789';
+test('proxy stores the replacement refresh token with the lifetime of the original sign-in', async t => {
+  for (const [rememberMe, expectedMaxAge] of [[true, 86400], [false, undefined]]) {
+    t.mock.method(globalThis, 'fetch', async () =>
+      json({ accessToken: token, expiresInSeconds: 900, refreshToken: replacement, refreshExpiresInSeconds: 86400, rememberMe }, 201));
+    const req = request();
+    const result = await proxy(req);
+    // The same request already carries the replacement (for example a sign-out handled next).
+    assert.equal(req.cookies.get(REMEMBER_COOKIE)?.value, replacement);
+    const cookie = result.cookies.get(REMEMBER_COOKIE);
+    assert.equal(cookie?.value, replacement);
+    assert.equal(cookie?.httpOnly, true);
+    assert.equal(cookie?.sameSite, 'lax');
+    // "Remember me" stays persistent; an ordinary sign-in still ends with the browser.
+    assert.equal(cookie?.maxAge, expectedMaxAge);
+    assert.equal(result.cookies.get(SESSION_COOKIE)?.value, token);
+    t.mock.restoreAll();
+  }
+});
+
+test('an API that sends no replacement, or echoes the same token, leaves the cookie alone', async t => {
+  for (const extra of [{}, { refreshToken: remembered }, { refreshToken: 'short' }, { refreshToken: 12345 }]) {
+    t.mock.method(globalThis, 'fetch', async () => json({ accessToken: token, expiresInSeconds: 900, ...extra }, 201));
+    const req = request();
+    const result = await proxy(req);
+    assert.equal(req.cookies.get(REMEMBER_COOKIE)?.value, remembered);
+    assert.equal(result.cookies.get(REMEMBER_COOKIE), undefined);
+    assert.equal(result.cookies.get(SESSION_COOKIE)?.value, token);
+    t.mock.restoreAll();
+  }
+});
+
+test('authenticated read also stores the replacement refresh token', async t => {
+  t.mock.method(globalThis, 'fetch', async (url) => String(url).endsWith('/auth/refresh')
+    ? json({ accessToken: token, expiresInSeconds: 900, refreshToken: replacement, refreshExpiresInSeconds: 3600, rememberMe: true }, 201)
+    : json({ id: 'user-1' }, 200));
+  const result = await authenticatedRead(request(), '/auth/me');
+  assert.equal(result.status, 200);
+  assert.equal(result.cookies.get(REMEMBER_COOKIE)?.value, replacement);
+  assert.equal(result.cookies.get(REMEMBER_COOKIE)?.maxAge, 3600);
+  assert.equal(result.cookies.get(SESSION_COOKIE)?.value, token);
+});

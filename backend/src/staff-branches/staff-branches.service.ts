@@ -476,6 +476,16 @@ export class StaffBranchesService {
       throw new ForbiddenException('Staff managers cannot change their own role or branch');
     }
     if (member.role.name === 'Owner') throw new ForbiddenException('Cannot modify the business owner');
+    try {
+      // The role being given was checked above. This checks the role the person
+      // holds now: a staff manager may not move or demote someone senior to them.
+      await this.canAssignRole(userId, dto.businessId, member.roleId);
+    } catch (cause) {
+      if (cause instanceof ForbiddenException) {
+        throw new ForbiddenException('You cannot change staff whose role has permissions beyond your own');
+      }
+      throw cause;
+    }
     const updated = await this.prisma.businessMembership.update({
       where: { id: member.id },
       data: { roleId: dto.roleId, branchId: dto.branchId },

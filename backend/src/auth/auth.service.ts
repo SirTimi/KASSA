@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { compare, hash } from 'bcryptjs';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshSessionDto } from './dto/refresh-session.dto';
@@ -110,17 +110,79 @@ export class AuthService {
     }, dto.rememberMe === true, user.authVersion);
   }
 
+  /**
+   * The refresh token that replaces `presented` for this session. It is derived,
+   * not random, so several requests refreshing at the same moment (browser tabs,
+   * parallel API calls) are all handed the same replacement and none is logged out.
+   */
+  private nextRefreshToken(sessionId: string, presented: string): string {
+    const key = process.env.JWT_SECRET;
+    if (!key || key.length < 32) throw new UnauthorizedException('Session refresh is unavailable');
+    return createHmac('sha256', key).update('kassa-refresh-rotation:' + sessionId + ':' + presented).digest('base64url');
+  }
+
+  /**
+   * Issues a new access token and rotates the refresh token.
+   *
+   * Each refresh hands out a replacement token. The old one keeps working until
+   * the client proves it holds the replacement by using it; from then the old
+   * one is retired (a 60-second overlap covers requests already on their way).
+   * A retired token that turns up later means two parties hold the session, so
+   * the session is ended. Apps that ignore the replacement keep working exactly
+   * as before, which is what lets older mobile builds stay signed in.
+   */
   async refresh(dto: RefreshSessionDto) {
-    const session = await this.prisma.authSession.findUnique({
-      where: { tokenHash: digest(dto.refreshToken) },
+    const presented = digest(dto.refreshToken);
+    const expired = () => new UnauthorizedException('Remembered session has expired or was revoked');
+    const session = await this.prisma.authSession.findFirst({
+      where: { OR: [{ tokenHash: presented }, { nextTokenHash: presented }, { previousTokenHash: presented }] },
       include: {
         user: { select: { id: true, email: true, fullName: true, phone: true, authVersion: true } },
       },
     });
     if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now() ||
         (session.user.email.startsWith('deleted_') && session.user.email.endsWith('@accounts.invalid'))) {
-      throw new UnauthorizedException('Remembered session has expired or was revoked');
+      throw expired();
     }
+
+    let refreshToken: string;
+    if (session.tokenHash === presented) {
+      // Current token: hand out its replacement and remember which one it is.
+      refreshToken = this.nextRefreshToken(session.id, dto.refreshToken);
+      const nextTokenHash = digest(refreshToken);
+      if (session.nextTokenHash !== nextTokenHash) {
+        await this.prisma.authSession.updateMany({
+          where: { id: session.id, tokenHash: presented, revokedAt: null }, data: { nextTokenHash },
+        });
+      }
+    } else if (session.nextTokenHash === presented) {
+      // The client is using the replacement: it becomes the current token.
+      refreshToken = this.nextRefreshToken(session.id, dto.refreshToken);
+      const promoted = await this.prisma.authSession.updateMany({
+        where: { id: session.id, nextTokenHash: presented, revokedAt: null },
+        data: {
+          previousTokenHash: session.tokenHash, previousValidUntil: new Date(Date.now() + 60_000),
+          tokenHash: presented, nextTokenHash: digest(refreshToken),
+        },
+      });
+      if (promoted.count !== 1) {
+        // A parallel request promoted it first; this token is now the current one.
+        const now = await this.prisma.authSession.findUnique({ where: { id: session.id }, select: { tokenHash: true, revokedAt: true } });
+        if (!now || now.revokedAt || now.tokenHash !== presented) throw expired();
+      }
+    } else {
+      // A token that was already replaced.
+      const current = this.nextRefreshToken(session.id, dto.refreshToken);
+      const inOverlap = session.previousValidUntil !== null && session.previousValidUntil.getTime() > Date.now();
+      if (!inOverlap || digest(current) !== session.tokenHash) {
+        await this.prisma.authSession.updateMany({
+          where: { id: session.id, revokedAt: null }, data: { revokedAt: new Date() },
+        });
+        throw expired();
+      }
+      refreshToken = current;
+    }
+
     // Do not extend the session's absolute expiry during refresh.
     const { authVersion, ...publicUser } = session.user;
     return {
@@ -128,12 +190,21 @@ export class AuthService {
       tokenType: 'Bearer',
       accessToken: await this.jwt.signAsync({ sub: session.user.id, scope: 'access', ver: authVersion }),
       expiresInSeconds: ACCESS_TOKEN_SECONDS,
+      refreshToken,
+      refreshExpiresInSeconds: Math.max(1, Math.floor((session.expiresAt.getTime() - Date.now()) / 1000)),
+      // Lets the web app keep "Remember me" sessions persistent and others tab-length.
+      rememberMe: session.expiresAt.getTime() - session.createdAt.getTime() > SESSION_SECONDS * 1000,
     };
   }
 
   async logout(dto: RefreshSessionDto) {
+    const presented = digest(dto.refreshToken);
     await this.prisma.authSession.updateMany({
-      where: { tokenHash: digest(dto.refreshToken), revokedAt: null },
+      // Whichever of the session's tokens the client holds ends the session.
+      where: {
+        revokedAt: null,
+        OR: [{ tokenHash: presented }, { nextTokenHash: presented }, { previousTokenHash: presented }],
+      },
       data: { revokedAt: new Date() },
     });
     return { message: 'Signed out' };

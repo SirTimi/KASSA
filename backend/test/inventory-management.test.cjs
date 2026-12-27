@@ -7,7 +7,7 @@ const edit = { ...scope, name: ' New name ', sku: 'NEW', categoryId: 'category-1
 const correction = { ...scope, expectedStock: 10, correctedStock: 7, reason: 'Physical recount' };
 
 function fixture(options = {}) {
-  const calls = { updates: [], movements: [], balanceUpdates: [], productReads: [] };
+  const calls = { updates: [], movements: [], balanceUpdates: [], productReads: [], priceChanges: [] };
   const prisma = {
     businessMembership: { findUnique: async () => options.role === 'Outside' ? null : { branchId: scope.branchId, role: { name: options.role || 'Owner', permissions: ['Manage products & inventory'] } } },
     branch: { findFirst: async ({ where }) => where.id === scope.branchId && where.businessId === scope.businessId ? { id: scope.branchId } : null },
@@ -15,7 +15,7 @@ function fixture(options = {}) {
     product: {
       findFirst: async ({ where }) => {
         calls.productReads.push(where);
-        return where.businessId === scope.businessId && where.id === 'product-1' && !(where.archivedAt === null && options.archivedAt) ? { id: 'product-1', lowStockThreshold: 5, archivedAt: options.archivedAt ?? null } : null;
+        return where.businessId === scope.businessId && where.id === 'product-1' && !(where.archivedAt === null && options.archivedAt) ? { id: 'product-1', lowStockThreshold: 5, archivedAt: options.archivedAt ?? null, sellingPrice: options.sellingPrice ?? '100.00', costPrice: options.costPrice ?? null } : null;
       },
       findMany: async ({ where }) => { calls.productReads.push(where); return []; },
       updateMany: async (args) => { calls.updates.push(args); if (options.duplicate) throw Object.assign(new Error('duplicate'), { code: 'P2002' }); return { count: 1 }; },
@@ -26,6 +26,7 @@ function fixture(options = {}) {
       create: async (args) => { calls.balanceUpdates.push(args); return args.data; },
     },
     stockMovement: { create: async (args) => { calls.movements.push(args.data); } },
+    productPriceChange: { create: async (args) => { calls.priceChanges.push(args.data); } },
   };
   prisma.$transaction = async (fn) => fn(prisma);
   return { service: new InventoryService(prisma), calls };
@@ -39,6 +40,20 @@ test('product edit preserves stock and scopes the update to the business', async
   assert.equal(calls.updates[0].data.sellingPrice, '125.50');
   assert.equal(calls.balanceUpdates.length, 0);
   assert.equal(calls.movements.length, 0);
+  // The price moved from 100.00 to 125.50, so who changed it is recorded with both values.
+  assert.equal(calls.priceChanges.length, 1);
+  assert.equal(calls.priceChanges[0].changedById, 'owner');
+  assert.equal(calls.priceChanges[0].oldSellingPrice, '100.00');
+  assert.equal(calls.priceChanges[0].newSellingPrice, '125.50');
+  // The update only applies if the price is still what was read, so the recorded "from" value is true.
+  assert.equal(calls.updates[0].where.sellingPrice, '100.00');
+});
+
+test('an edit that leaves both prices alone records no price change', async () => {
+  const { service, calls } = fixture({ sellingPrice: '125.5', costPrice: edit.costPrice ?? null });
+  await service.updateProduct('owner', 'product-1', edit);
+  assert.equal(calls.updates.length, 1);
+  assert.equal(calls.priceChanges.length, 0);
 });
 
 test('rejects foreign category, foreign product and non-owner mutation', async () => {
@@ -78,7 +93,7 @@ test('stock correction records signed delta, branch, actor and reason', async ()
   const result = await service.adjustStock('owner', 'product-1', correction);
   assert.equal(result.stock, 7);
   assert.equal(calls.balanceUpdates[0].where.quantity, 10);
-  assert.deepEqual(calls.movements[0], { productId: 'product-1', branchId: scope.branchId, delta: -3, reason: 'ADJUSTMENT', note: 'Physical recount', reference: 'USER:owner' });
+  assert.deepEqual(calls.movements[0], { productId: 'product-1', branchId: scope.branchId, delta: -3, reason: 'ADJUSTMENT', note: 'Physical recount', reference: 'USER:owner', createdById: 'owner' });
 });
 
 test('stale quantity, concurrent change and blank reason reject without movement', async () => {

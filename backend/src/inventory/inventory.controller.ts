@@ -66,6 +66,16 @@ export class InventoryController {
     return this.inventory.assignBarcode(req.userId, productId, dto);
   }
 
+  @Get('products/:productId/history')
+  @ApiOperation({ summary: 'Stock movements and price changes for a product, with who made each one' })
+  history(
+    @Req() req: AuthenticatedRequest,
+    @Param('productId', new ParseUUIDPipe()) productId: string,
+    @Query() query: InventoryScopeQueryDto,
+  ) {
+    return this.inventory.history(req.userId, productId, query);
+  }
+
   @Post('products/:productId/restock')
   @ApiOperation({ summary: 'Increase a product stock balance and log an inventory movement (Owner only)' })
   restock(

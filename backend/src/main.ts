@@ -30,7 +30,11 @@ async function bootstrap() {
     .addBearerAuth()
     .build();
 
-  SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swaggerConfig));
+  // The interactive API map is a development tool. In production it stays
+  // closed unless KASSA_API_DOCS_ENABLED=true is set deliberately.
+  if (process.env.NODE_ENV !== 'production' || process.env.KASSA_API_DOCS_ENABLED === 'true') {
+    SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swaggerConfig));
+  }
   await app.listen(
     Number(process.env.PORT ?? 3001),
     '0.0.0.0',

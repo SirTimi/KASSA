@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsInt, IsNotEmpty,
-  IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested,
+  IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -46,6 +46,10 @@ export class StaffDraftDto {
 }
 
 export class OnboardingDto {
+  @ApiPropertyOptional({ format: 'uuid', description: 'Made once by the client for this setup. A retry with the same value returns the business already created instead of a second one.' })
+  @IsOptional() @IsUUID('4')
+  clientRequestId?: string;
+
   @ApiProperty({ example: 'Adebola Pharmacy' })
   @IsString()
   @IsNotEmpty()

@@ -4,6 +4,29 @@ import { NextRequest, NextResponse } from "next/server";
 // This is a server-only helper: never expose the NestJS credentials or JWT to browser code.
 export const SESSION_COOKIE = "kassa_session";
 export const REMEMBER_COOKIE = "kassa_remember";
+
+/**
+ * A refresh answers with the token that replaces the one just used. This turns
+ * that answer into the cookie to store: the same lifetime the session was given
+ * at sign-in ("Remember me" persists, otherwise it ends with the browser).
+ * Returns null when the API sent no replacement.
+ */
+export function rotatedRefreshCookie(body: unknown, presented: string) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const { refreshToken, refreshExpiresInSeconds, rememberMe } = body as Record<string, unknown>;
+  if (typeof refreshToken !== "string" || refreshToken.length < 32 || refreshToken === presented) return null;
+  const persistent = rememberMe === true && typeof refreshExpiresInSeconds === "number" && refreshExpiresInSeconds > 0;
+  return {
+    value: refreshToken,
+    options: {
+      httpOnly: true as const,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax" as const,
+      path: "/",
+      ...(persistent ? { maxAge: Math.min(Math.floor(refreshExpiresInSeconds as number), 30 * 86400) } : {}),
+    },
+  };
+}
 const BACKEND_URL = process.env.KASSA_API_URL ?? "http://127.0.0.1:3001";
 
 // NestJS rate limits are per client IP. Every request from this server would
@@ -171,6 +194,8 @@ export async function authenticatedRead(
 
     const retried = await forwardToBackend(path, { token: freshToken });
     const response = NextResponse.json(retried.body, { status: retried.status });
+    const rotated = rotatedRefreshCookie(payload, remembered);
+    if (rotated) response.cookies.set(REMEMBER_COOKIE, rotated.value, rotated.options);
     // A successful refresh does not grant access: NestJS still checks the new
     // signed access JWT and per-business permissions on the actual read.
     response.cookies.set(SESSION_COOKIE, freshToken, {
