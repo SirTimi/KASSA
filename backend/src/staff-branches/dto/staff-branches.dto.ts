@@ -7,6 +7,8 @@ import {
 export const ROLE_PERMISSIONS = [
   'View dashboard',
   'Manage sales',
+  'Apply discounts',
+  'Refund sales',
   'View transactions',
   'Manage products & inventory',
   'View reports & analytics',

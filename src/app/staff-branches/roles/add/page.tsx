@@ -13,6 +13,8 @@ import { createRole, staffContext } from "@/lib/staff-branches-client";
 const permissionOptions = [
   "View dashboard",
   "Manage sales",
+  "Apply discounts",
+  "Refund sales",
   "View transactions",
   "Manage products & inventory",
   "View reports & analytics",

@@ -198,3 +198,152 @@ test('email verification gate blocks business access until database-backed chall
     for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
   }
 });
+
+// ---- Staff removal, discount limits, cancel and refund -------------------
+// Earlier tests changed owner A's password, so sign fresh tokens directly.
+function tokenFor(userId, ver = 0) {
+  return new JwtService({ secret: process.env.JWT_SECRET }).sign(
+    { sub: userId, scope: 'access', ver }, { expiresIn: 600, issuer: 'kassa-api', audience: 'kassa-web' });
+}
+async function ownerAToken() {
+  const row = await prisma.user.findUnique({ where: { id: a.user.id }, select: { authVersion: true } });
+  return tokenFor(a.user.id, row.authVersion);
+}
+async function memberOfA(name, permissions, branchId = branchA.id) {
+  const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: 'x' } });
+  const role = await prisma.businessRole.create({ data: { businessId: businessA.id, name: name + ' role', permissions } });
+  const membership = await prisma.businessMembership.create({ data: { businessId: businessA.id, userId: user.id, roleId: role.id, branchId } });
+  return { user, role, membership, token: tokenFor(user.id) };
+}
+let productA;
+async function productInA(owner) {
+  if (productA) return productA;
+  const category = await post('/inventory/categories', owner, { businessId: businessA.id, name: 'Rules category' });
+  productA = await post('/inventory/products', owner, { ...scopeA(), categoryId: category.id, name: 'Rules product', sku: 'RULES-1', sellingPrice: '1000.00', costPrice: '600.00', currentStock: 50, lowStockThreshold: 1 });
+  return productA;
+}
+const stockA = async () => (await prisma.stockBalance.findUnique({ where: { productId_branchId: { productId: productA.id, branchId: branchA.id } } })).quantity;
+const del = (path, token, body, status = 200) => expectStatus(path, { method: 'DELETE', token, body }, status);
+const sale = (token, extra = {}, status = 201) => post('/sales', token, { ...scopeA(), clientRequestId: randomUUID(), channel: 'CASH', items: [{ productId: productA.id, quantity: 1 }], ...extra }, status);
+
+test('removed staff lose access at once; owner, self and foreign members cannot be removed', async () => {
+  const owner = await ownerAToken();
+  const leaver = await memberOfA('leaver', ['Manage sales']);
+  const manager = await memberOfA('staff-manager', ['Manage staff & branches']);
+  const senior = await memberOfA('senior', ['Manage sales', 'View reports & analytics']);
+  await get('/sales/catalog' + qs(scopeA()), leaver.token);
+  const scope = { businessId: businessA.id };
+  // Not a manager, wrong tenant, self, the owner, and a more senior colleague.
+  await del('/staff-branches/members/' + leaver.membership.id, leaver.token, scope, 403);
+  await del('/staff-branches/members/' + leaver.membership.id, b.accessToken, scope, 403);
+  await del('/staff-branches/members/' + leaver.membership.id, b.accessToken, { businessId: businessB.id }, 404);
+  await del('/staff-branches/members/' + manager.membership.id, manager.token, scope, 403);
+  const ownerMembership = await prisma.businessMembership.findFirst({ where: { businessId: businessA.id, userId: a.user.id } });
+  await del('/staff-branches/members/' + ownerMembership.id, manager.token, scope, 403);
+  await del('/staff-branches/members/' + senior.membership.id, manager.token, scope, 403);
+  assert.equal(await prisma.businessMembership.count({ where: { id: { in: [leaver.membership.id, manager.membership.id, senior.membership.id, ownerMembership.id] } } }), 4);
+
+  await del('/staff-branches/members/' + leaver.membership.id, owner, scope);
+  await get('/sales/catalog' + qs(scopeA()), leaver.token, 403);
+  assert.deepEqual(await get('/businesses/mine', leaver.token), []);
+  await del('/staff-branches/members/' + leaver.membership.id, owner, scope, 404);
+  // The person's account and sales history are kept.
+  assert.equal(await prisma.user.count({ where: { id: leaver.user.id } }), 1);
+});
+
+test('discounts need the permission and stay within the owner-set limit', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const plain = await memberOfA('no-discount', ['Manage sales']);
+  const trusted = await memberOfA('discounter', ['Manage sales', 'Apply discounts']);
+  // Default limit is 10% of the subtotal (1000.00 -> 100.00).
+  const denied = await sale(plain.token, { discountAmount: '1.00' }, 403);
+  assert.equal(denied.code, 'DISCOUNT_NOT_PERMITTED');
+  await sale(plain.token);
+  assert.equal(Number((await sale(trusted.token, { discountAmount: '100.00' })).total), 900);
+  const above = await sale(trusted.token, { discountAmount: '100.01' }, 403);
+  assert.equal(above.code, 'DISCOUNT_ABOVE_LIMIT');
+  // The owner is not limited, and only the owner can move the limit.
+  assert.equal(Number((await sale(owner, { discountAmount: '999.99' })).total), 0.01);
+  const settings = '/businesses/' + businessA.id + '/settings';
+  await expectStatus(settings, { method: 'PATCH', token: trusted.token, body: { maxDiscountPercent: 100 } }, 403);
+  const withSettings = await memberOfA('settings-staff', ['Manage business settings', 'Manage sales', 'Apply discounts']);
+  await expectStatus(settings, { method: 'PATCH', token: withSettings.token, body: { maxDiscountPercent: 100 } }, 403);
+  await expectStatus(settings, { method: 'PATCH', token: owner, body: { maxDiscountPercent: 101 } }, 400);
+  const updated = await expectStatus(settings, { method: 'PATCH', token: owner, body: { maxDiscountPercent: 25 } }, 200);
+  assert.equal(updated.maxDiscountPercent, 25);
+  assert.equal(Number((await sale(trusted.token, { discountAmount: '250.00' })).total), 750);
+  await sale(trusted.token, { discountAmount: '250.01' }, 403);
+  // The same rule applies to sales synchronized from an offline device.
+  const offline = discountAmount => ({ ...scopeA(), expectedUserId: plain.user.id, clientRequestId: randomUUID(), recordedAt: new Date().toISOString(), cashReceived: true, discountAmount, items: [{ productId: productA.id, quantity: 1, unitPrice: '1000.00' }] });
+  const before = await stockA();
+  await post('/sales/offline-sync', plain.token, offline('50.00'), 403);
+  await post('/sales/offline-sync', trusted.token, { ...offline('300.00'), expectedUserId: trusted.user.id }, 403);
+  assert.equal(await stockA(), before);
+  assert.equal(Number((await post('/sales/offline-sync', trusted.token, { ...offline('250.00'), expectedUserId: trusted.user.id })).total), 750);
+  assert.equal(await stockA(), before - 1);
+});
+
+test('unconfirmable channels are refused and unpaid sales can be cancelled without touching stock', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const cashier = await memberOfA('canceller', ['Manage sales']);
+  for (const channel of ['USSD', 'WALLET']) await sale(cashier.token, { channel }, 400);
+  const before = await stockA();
+  const pending = await sale(cashier.token);
+  await post('/sales/' + pending.id + '/cancel', b.accessToken, {}, 403);
+  const cancelled = await post('/sales/' + pending.id + '/cancel', cashier.token, { reason: 'Customer left' });
+  assert.equal(cancelled.status, 'CANCELLED');
+  assert.equal(cancelled.payments[0].status, 'CANCELLED');
+  assert.equal((await post('/sales/' + pending.id + '/cancel', cashier.token, {})).status, 'CANCELLED');
+  await post('/sales/' + pending.id + '/confirm-cash', cashier.token, { cashReceived: true }, 409);
+  assert.equal(await stockA(), before);
+  // A paid sale is refunded, never cancelled.
+  const paid = await sale(cashier.token);
+  await post('/sales/' + paid.id + '/confirm-cash', cashier.token, { cashReceived: true });
+  await post('/sales/' + paid.id + '/cancel', cashier.token, {}, 409);
+  assert.equal((await prisma.sale.findUnique({ where: { id: paid.id } })).status, 'PAID');
+});
+
+test('refunds need the permission, restore stock once and leave an audit trail', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const cashier = await memberOfA('seller', ['Manage sales', 'View transactions']);
+  const refunder = await memberOfA('refunder', ['Refund sales']);
+  const start = await stockA();
+  const first = await sale(cashier.token, { items: [{ productId: productA.id, quantity: 3 }] });
+  // Not yet paid: nothing to refund.
+  await post('/sales/' + first.id + '/refund', owner, { reason: 'Too early', restock: true }, 409);
+  await post('/sales/' + first.id + '/confirm-cash', cashier.token, { cashReceived: true });
+  assert.equal(await stockA(), start - 3);
+  await post('/sales/' + first.id + '/refund', cashier.token, { reason: 'No permission', restock: true }, 403);
+  await post('/sales/' + first.id + '/refund', b.accessToken, { reason: 'Other tenant', restock: true }, 403);
+  await post('/sales/' + first.id + '/refund', refunder.token, { restock: true }, 400);
+  assert.equal((await prisma.sale.findUnique({ where: { id: first.id } })).status, 'PAID');
+
+  const refunded = await post('/sales/' + first.id + '/refund', refunder.token, { reason: 'Wrong item', restock: true });
+  assert.equal(refunded.status, 'REFUNDED');
+  assert.equal(refunded.payments[0].status, 'REFUNDED');
+  assert.equal(await stockA(), start);
+  // Repeating the request must not put the stock back a second time.
+  assert.equal((await post('/sales/' + first.id + '/refund', owner, { reason: 'Again', restock: true })).status, 'REFUNDED');
+  assert.equal(await stockA(), start);
+  assert.equal(await prisma.stockMovement.count({ where: { reference: first.reference, reason: 'SALE_REVERSAL', delta: 3 } }), 1);
+  const event = await prisma.paymentEvent.findFirst({ where: { payment: { saleId: first.id }, eventType: 'sale.refunded.by.staff' } });
+  assert.equal(event.payload.refundedByUserId, refunder.user.id);
+  assert.equal(event.payload.reason, 'Wrong item');
+  assert.equal(event.payload.restocked, true);
+
+  // Damaged goods: the money is returned but the stock is not.
+  const second = await sale(cashier.token, { items: [{ productId: productA.id, quantity: 2 }] });
+  await post('/sales/' + second.id + '/confirm-cash', cashier.token, { cashReceived: true });
+  await post('/sales/' + second.id + '/refund', owner, { reason: 'Damaged', restock: false });
+  assert.equal(await stockA(), start - 2);
+  assert.equal(await prisma.stockMovement.count({ where: { reference: second.reference, reason: 'SALE_REVERSAL' } }), 0);
+  // Refunded sales leave revenue.
+  const today = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
+  const reporter = await memberOfA('reporter', ['View reports & analytics']);
+  const report = await get('/reports/summary' + qs({ businessId: businessA.id, from: today, to: today, granularity: 'day' }), reporter.token);
+  const paidTotal = await prisma.sale.aggregate({ where: { businessId: businessA.id, branchId: branchA.id, status: 'PAID' }, _sum: { total: true } });
+  assert.equal(Number(report.summary.paidSales), Number(paidTotal._sum.total ?? 0));
+});

@@ -1,4 +1,4 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 // Only existing, authenticated business fields. No bank account edits or
@@ -38,4 +38,11 @@ export class UpdateBusinessSettingsDto {
   @IsOptional()
   @IsIn(['INSTANT', 'DAILY', 'WEEKLY'])
   payoutSchedule?: 'INSTANT' | 'DAILY' | 'WEEKLY';
+
+  @ApiPropertyOptional({ minimum: 0, maximum: 100, description: 'Highest discount percent staff may give. Owner only.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  maxDiscountPercent?: number;
 }

@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, IsISO8601, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, IsISO8601, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export class SaleLineDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') productId!: string;
@@ -11,9 +11,11 @@ export class CreateSaleDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') branchId!: string;
   @ApiProperty({ format: 'uuid', description: 'Unique request ID; reuse when retrying the same sale' })
   @IsUUID('4') clientRequestId!: string;
-  @ApiProperty({ enum: ['CASH', 'BANK_TRANSFER', 'POS', 'CARD', 'USSD', 'WALLET'] })
-  @IsIn(['CASH', 'BANK_TRANSFER', 'POS', 'CARD', 'USSD', 'WALLET'])
-  channel!: 'CASH' | 'BANK_TRANSFER' | 'POS' | 'CARD' | 'USSD' | 'WALLET';
+  // USSD and WALLET are not accepted: no confirmation step exists for them,
+  // so such a sale could never be completed.
+  @ApiProperty({ enum: ['CASH', 'BANK_TRANSFER', 'POS', 'CARD'] })
+  @IsIn(['CASH', 'BANK_TRANSFER', 'POS', 'CARD'])
+  channel!: 'CASH' | 'BANK_TRANSFER' | 'POS' | 'CARD';
   @ApiPropertyOptional({ format: 'uuid', description: 'Optional existing customer in the same business' })
   @IsOptional() @IsUUID('4') customerId?: string;
   @ApiPropertyOptional({ description: 'Optional customer name printed on the receipt' })
@@ -52,6 +54,23 @@ export class ConfirmMerchantPaymentDto {
   @ApiPropertyOptional({ example: 'BANK-TRX-12345', description: 'Business bank or POS transaction reference; do not enter PIN, OTP, or card details' })
   @IsOptional() @IsString() @MaxLength(100)
   externalReference?: string;
+}
+
+export class CancelSaleDto {
+  @ApiPropertyOptional({ description: 'Why the unpaid sale was abandoned' })
+  @IsOptional() @IsString() @MaxLength(300)
+  reason?: string;
+}
+
+/** KASSA records the refund; the business returns the money itself. */
+export class RefundSaleDto {
+  @ApiProperty({ description: 'Why the sale was refunded' })
+  @IsString() @IsNotEmpty() @MaxLength(300)
+  reason!: string;
+
+  @ApiProperty({ description: 'True returns the items to branch stock; false for damaged or unreturned goods' })
+  @IsBoolean()
+  restock!: boolean;
 }
 
 export class ScanLookupQueryDto extends SalesListQueryDto {

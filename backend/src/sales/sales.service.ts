@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { saleDiscountKobo } from './sale-discount';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
-import { ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 
 function toKobo(value: string): bigint {
   if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(value)) throw new BadRequestException('Invalid product price');
@@ -14,6 +14,11 @@ function toKobo(value: string): bigint {
 function money(value: bigint): string {
   return (value / 100n).toString() + '.' + (value % 100n).toString().padStart(2, '0');
 }
+
+// An offline sale keeps the time the cashier recorded it. Without a limit a
+// sale could be dated into any past period, so anything older is refused.
+const OFFLINE_MAX_AGE_DAYS = 30;
+type DiscountStore = Pick<PrismaService, 'businessMembership'>;
 
 @Injectable()
 export class SalesService {
@@ -31,6 +36,40 @@ export class SalesService {
   private async checkAccess(userId: string, businessId: string, branchId: string,
     permission: 'Manage sales' | 'View transactions' = 'Manage sales') {
     await requireBusinessPermission(this.prisma, userId, businessId, permission, branchId);
+  }
+
+  /**
+   * Discounts are an easy way to under-record a sale. Only the owner, or a
+   * role granted "Apply discounts", may discount, and staff are held to the
+   * business's maximum percentage. The owner is not limited.
+   */
+  private async requireDiscountAllowed(
+    store: DiscountStore, userId: string, businessId: string, subtotalKobo: bigint, discountKobo: bigint,
+  ) {
+    if (discountKobo === 0n) return;
+    const membership = await store.businessMembership.findUnique({
+      where: { businessId_userId: { businessId, userId } },
+      select: {
+        role: { select: { name: true, permissions: true } },
+        business: { select: { maxDiscountPercent: true } },
+      },
+    });
+    if (!membership) throw new ForbiddenException('Not a member of this business');
+    if (membership.role.name === 'Owner') return;
+    const permissions = Array.isArray(membership.role.permissions) ? membership.role.permissions : [];
+    if (!permissions.includes('Apply discounts')) {
+      throw new ForbiddenException({
+        code: 'DISCOUNT_NOT_PERMITTED',
+        message: 'Your role cannot apply discounts. Ask the business owner.',
+      });
+    }
+    const percent = membership.business.maxDiscountPercent;
+    if (discountKobo * 100n > subtotalKobo * BigInt(percent)) {
+      throw new ForbiddenException({
+        code: 'DISCOUNT_ABOVE_LIMIT',
+        message: 'Discounts above ' + percent + '% of the subtotal need the business owner.',
+      });
+    }
   }
 
   private serialize(sale: {
@@ -223,6 +262,7 @@ export class SalesService {
     if (totalKobo <= 0n || totalKobo > 99_999_999_999_999n)
       throw new BadRequestException('Sale total outside supported range');
     const discountKobo = saleDiscountKobo(totalKobo, dto.discountAmount);
+    await this.requireDiscountAllowed(this.prisma, userId, dto.businessId, totalKobo, discountKobo);
     const total = money(totalKobo - discountKobo);
     try {
       const sale = await this.prisma.sale.create({
@@ -406,6 +446,105 @@ export class SalesService {
     }
   }
 
+  /**
+   * Abandon a sale that was never paid. Stock is only deducted when payment
+   * is confirmed, so there is nothing to put back.
+   */
+  async cancel(userId: string, id: string, dto: CancelSaleDto) {
+    const sale = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
+    if (!sale) throw new NotFoundException('Sale not found');
+    await this.checkAccess(userId, sale.businessId, sale.branchId, 'Manage sales');
+    if (sale.status === 'CANCELLED') return this.serialize(sale);
+    const payment = sale.payments[0];
+    if (sale.status !== 'PENDING_PAYMENT' || sale.payments.length !== 1 ||
+        payment.status !== 'PENDING' || payment.provider !== null) {
+      throw new ConflictException('Only a sale still awaiting payment can be cancelled. Refund a paid sale instead.');
+    }
+    const reason = dto.reason?.trim() || null;
+    await this.prisma.$transaction(async (tx) => {
+      // The same claim is used by payment confirmation, so a sale cannot be
+      // both confirmed and cancelled.
+      const claim = await tx.sale.updateMany({
+        where: { id: sale.id, status: 'PENDING_PAYMENT' }, data: { status: 'CANCELLED' },
+      });
+      if (claim.count !== 1) throw new ConflictException('Sale was already processed');
+      const closed = await tx.payment.updateMany({
+        where: { id: payment.id, status: 'PENDING', provider: null }, data: { status: 'CANCELLED' },
+      });
+      if (closed.count !== 1) throw new ConflictException('Payment was already processed');
+      await tx.paymentEvent.create({
+        data: {
+          paymentId: payment.id, providerEventId: 'cancelled-' + sale.id,
+          eventType: 'sale.cancelled.by.staff',
+          payload: { cancelledByUserId: userId, cancelledAt: new Date().toISOString(), reason },
+        },
+      });
+    });
+    const updated = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
+    return this.serialize(updated!);
+  }
+
+  /**
+   * Record a full refund of a paid sale. KASSA does not move money: the
+   * business returns it to the customer and this keeps the books honest.
+   * The sale leaves revenue (reports count PAID sales only) and, when the
+   * goods came back in sellable condition, the items return to stock.
+   */
+  async refund(userId: string, id: string, dto: RefundSaleDto) {
+    const reason = dto.reason.trim();
+    if (!reason) throw new BadRequestException('Enter the reason for this refund');
+    const sale = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
+    if (!sale) throw new NotFoundException('Sale not found');
+    await requireBusinessPermission(this.prisma, userId, sale.businessId, 'Refund sales', sale.branchId);
+    if (sale.status === 'REFUNDED') return this.serialize(sale);
+    const payment = sale.payments[0];
+    if (sale.status !== 'PAID' || sale.payments.length !== 1 || payment.status !== 'SUCCEEDED') {
+      throw new ConflictException('Only a paid sale can be refunded. Cancel a sale that is still awaiting payment.');
+    }
+    if (payment.provider === 'PAYSTACK_TEST') {
+      throw new ConflictException('Historical test payments cannot be refunded');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.sale.updateMany({
+        where: { id: sale.id, status: 'PAID' }, data: { status: 'REFUNDED' },
+      });
+      if (claim.count !== 1) throw new ConflictException('Sale was already processed');
+      const reversed = await tx.payment.updateMany({
+        where: { id: payment.id, status: 'SUCCEEDED' }, data: { status: 'REFUNDED' },
+      });
+      if (reversed.count !== 1) throw new ConflictException('Payment was already processed');
+      if (dto.restock) {
+        for (const item of [...sale.items].sort((a, b) => a.productId.localeCompare(b.productId))) {
+          const restored = await tx.stockBalance.updateMany({
+            where: { productId: item.productId, branchId: sale.branchId },
+            data: { quantity: { increment: item.quantity } },
+          });
+          if (restored.count !== 1) {
+            await tx.stockBalance.create({
+              data: { productId: item.productId, branchId: sale.branchId, quantity: item.quantity },
+            });
+          }
+          await tx.stockMovement.create({
+            data: { productId: item.productId, branchId: sale.branchId, delta: item.quantity,
+              reason: 'SALE_REVERSAL', reference: sale.reference, note: 'Refund: ' + reason },
+          });
+        }
+      }
+      const refundedAt = new Date();
+      await tx.paymentEvent.create({
+        data: {
+          paymentId: payment.id, providerEventId: 'refunded-' + sale.id,
+          eventType: 'sale.refunded.by.staff',
+          payload: { refundedByUserId: userId, refundedAt: refundedAt.toISOString(), reason,
+            amount: sale.total.toString(), restocked: dto.restock,
+            fundsProcessedByKassa: false },
+        },
+      });
+    });
+    const updated = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
+    return this.serialize(updated!);
+  }
+
   async confirmCash(userId: string, id: string, dto: ConfirmCashDto) {
     if (dto.cashReceived !== true) throw new BadRequestException('Confirm that physical cash was received');
     const sale = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
@@ -560,6 +699,13 @@ export class SalesService {
       recordedAt.getTime() < 0) {
       throw new BadRequestException('Offline sale date is invalid or in the future');
     }
+    if (recordedAt.getTime() < Date.now() - OFFLINE_MAX_AGE_DAYS * 86_400_000) {
+      throw new ConflictException({
+        code: 'OFFLINE_SALE_TOO_OLD',
+        message: 'This offline sale is more than ' + OFFLINE_MAX_AGE_DAYS +
+          ' days old and cannot be synchronized. The business owner must review it.',
+      });
+    }
     const ids = dto.items.map((item) => item.productId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Duplicate product in offline sale');
 
@@ -631,6 +777,7 @@ export class SalesService {
             throw new BadRequestException('Offline sale total outside supported range');
 
           const discountKobo = saleDiscountKobo(sumKobo, dto.discountAmount);
+          await this.requireDiscountAllowed(tx, userId, dto.businessId, sumKobo, discountKobo);
           for (const line of [...lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
             const stock = await tx.stockBalance.updateMany({
               where: {

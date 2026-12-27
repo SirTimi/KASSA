@@ -102,6 +102,8 @@ model Business {
   payoutSchedule PayoutSchedule @default(DAILY)
   settlementBankName String?
   settlementAccountLast4 String?
+  // Highest discount (percent of subtotal) staff may give; the owner is not limited.
+  maxDiscountPercent Int @default(10)
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
   memberships BusinessMembership[]

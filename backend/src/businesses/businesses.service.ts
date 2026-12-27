@@ -27,7 +27,7 @@ export class BusinessesService {
       where: { id: businessId },
       select: {
         id: true, name: true, type: true, payoutSchedule: true,
-        settlementBankName: true, settlementAccountLast4: true,
+        settlementBankName: true, settlementAccountLast4: true, maxDiscountPercent: true,
       },
     });
     if (!business) throw new NotFoundException('Business not found');
@@ -48,6 +48,7 @@ export class BusinessesService {
       settlementAccountLast4: business.settlementAccountLast4,
       // Bank details are preferences only; no payout verification is integrated.
       payoutVerified: false,
+      maxDiscountPercent: business.maxDiscountPercent,
       branchId: branch?.id ?? null,
       branchName: branch?.name ?? '',
       branchAddress: branch?.address ?? '',
@@ -58,7 +59,10 @@ export class BusinessesService {
   async updateSettings(userId: string, businessId: string, dto: UpdateBusinessSettingsDto) {
     await requireBusinessPermission(this.prisma, userId, businessId, 'Manage business settings');
     const includesBusiness = dto.businessName !== undefined ||
-      dto.businessType !== undefined || dto.payoutSchedule !== undefined;
+      dto.businessType !== undefined || dto.payoutSchedule !== undefined ||
+      dto.maxDiscountPercent !== undefined;
+    // The discount limit is a control on staff, so only the owner may change it.
+    if (dto.maxDiscountPercent !== undefined) await this.requireOwner(userId, businessId);
     const includesBranch = dto.branchAddress !== undefined || dto.branchPhone !== undefined;
     if (!includesBusiness && !includesBranch) {
       throw new BadRequestException('No supported settings were provided');
@@ -84,6 +88,7 @@ export class BusinessesService {
             ...(dto.businessName !== undefined ? { name: dto.businessName.trim() } : {}),
             ...(dto.businessType !== undefined ? { type: dto.businessType.trim() || null } : {}),
             ...(dto.payoutSchedule !== undefined ? { payoutSchedule: dto.payoutSchedule } : {}),
+            ...(dto.maxDiscountPercent !== undefined ? { maxDiscountPercent: dto.maxDiscountPercent } : {}),
           },
         });
       }
@@ -280,7 +285,7 @@ export class BusinessesService {
         role: { select: { name: true, permissions: true } },
         business: {
           select: {
-            id: true, name: true, type: true, createdAt: true,
+            id: true, name: true, type: true, createdAt: true, maxDiscountPercent: true,
             branches: { select: { id: true, name: true, address: true, isActive: true } },
           },
         },
