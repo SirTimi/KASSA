@@ -752,8 +752,8 @@ export default function SettingsPage() {
                 </p>
                 <p className="mt-3 text-xs text-amber-800">
                   Exports can contain private customer and staff details. Store them securely.
-                  For complete exports, each selected section must contain at most 5,000 records;
-                  larger sections will return an error instead of exporting incomplete data.
+                  Large sections are downloaded in batches and joined into one complete file, so a big
+                  export can take a little while. Very large exports may ask you to pick a shorter date range.
                 </p>
                 <fieldset className="mt-5">
                   <legend className="text-sm font-semibold text-gray-900">Select data</legend>

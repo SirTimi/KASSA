@@ -6,9 +6,10 @@ import { C } from '@/components/kassa-demo/theme';
 import { KButton, KField, KScreen } from '@/components/kassa-demo/ui';
 import { openLegalPage } from '@/components/kassa-demo/legal';
 import {
-  useKassaSession, registerMerchantUser, onboardMerchantBusiness,
+  useKassaSession, EmailVerificationRequired, registerMerchantUser, onboardMerchantBusiness,
   type MerchantRegistration, type MerchantBranchDraft, type MerchantStaffDraft,
 } from '@/components/kassa-demo/api';
+import { EmailCodeModal } from '@/components/kassa-demo/email-code';
 
 const businessTypes = ['Pharmacy', 'Retail store', 'Restaurant / Food', 'Salon & Spa', 'Supermarket', 'Other'];
 const roles = ['Cashier', 'Branch manager', 'Admin', 'Owner'];
@@ -52,6 +53,8 @@ export default function SignUp() {
   // Credentials stay in memory. They are never put in navigation URLs or local storage.
   const registered = useRef<Pick<MerchantRegistration, 'email' | 'password'> | null>(null);
   const [accountCreated, setAccountCreated] = useState(false);
+  // Set when the server asks the new owner to confirm their email before setup continues.
+  const [verification, setVerification] = useState<{ token: string; email: string } | null>(null);
 
   // Account creation is the entry screen. The four screenshots follow in order.
   const [step, setStep] = useState(0);
@@ -190,6 +193,12 @@ export default function SignUp() {
       else if (scopes.length === 1) router.replace('/cashier');
       else router.replace('/login');
     } catch (cause) {
+      if (cause instanceof EmailVerificationRequired) {
+        // The account exists; setup carries on as soon as the code is entered.
+        setVerification({ token: cause.accessToken, email: details.email });
+        setNotice('Confirm your email to finish setting up your business.');
+        return;
+      }
       setError(cause instanceof Error ? cause.message : 'Could not complete business setup.');
       if (registered.current) {
         setNotice('Your account may already be created. Tap Retry setup; do not register or pay again.');
@@ -205,6 +214,9 @@ export default function SignUp() {
       ? 'Start with your business details. '
       : 'A few details before you start taking sales.'}
     nav={false} back={false} showPreviewLabel={false} loginSizedBrand>
+    <EmailCodeModal accessToken={verification?.token ?? null} email={verification?.email ?? ''}
+      onClose={() => setVerification(null)}
+      onVerified={() => { setVerification(null); void submit(); }}/>
     {step > 0 && <View style={s.progress} accessibilityLabel={'Business setup step ' + step + ' of 4'}>
       {titles.map((title, index) => {
         const number = index + 1;

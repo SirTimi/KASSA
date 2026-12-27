@@ -6,6 +6,7 @@ import { hash } from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from '../auth/auth.service';
+import { verificationEnabled } from '../auth/email-verification';
 import { requireBusinessPermission } from '../business-access';
 import { capacityTransaction, requireSubscriptionCapacity } from '../subscription/subscription-access';
 import {
@@ -441,6 +442,10 @@ export class StaffBranchesService {
         const created = await tx.user.create({
           data: {
             email: invitation.email, fullName: invitation.fullName, passwordHash,
+            // The owner hands the invite link over by hand, so holding the link
+            // does not prove the person owns this email. When verification is
+            // switched on they confirm it with a code, like any other sign-up.
+            emailVerificationRequired: true,
           },
           select: { id: true, email: true, fullName: true, phone: true },
         });
@@ -455,7 +460,7 @@ export class StaffBranchesService {
     } catch (error) {
       failure(error, 'This email is already registered; sign in to accept the invite');
     }
-    return this.auth.issueSession(user);
+    return { ...await this.auth.issueSession(user), emailVerificationRequired: verificationEnabled() };
   }
 
   async updateStaff(userId: string, membershipId: string, dto: UpdateStaffDto) {

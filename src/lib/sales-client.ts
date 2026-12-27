@@ -49,6 +49,54 @@ export function listSales(context: InventoryContext): Promise<SavedSale[]> {
   const search = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
   return inventoryFetch<SavedSale[]>("/api/sales?" + search);
 }
+export type SalesFilters = {
+  q?: string;
+  status?: "SUCCESS" | "PENDING" | "FAILED" | "CANCELLED" | "REFUNDED" | "NEEDS_REVIEW";
+  channel?: PaymentMethod;
+  /** Calendar days in Africa/Lagos, YYYY-MM-DD, both inclusive. */
+  from?: string;
+  to?: string;
+};
+export type SalesPage = {
+  items: SavedSale[];
+  page: number; pageSize: number; total: number; pages: number;
+  /** Worked out by the server over every matching sale, not just this page. */
+  summary: { received: string; successful: number; pending: number; failed: number };
+};
+function salesQuery(context: Pick<InventoryContext, "businessId" | "branchId">, filters: SalesFilters, extra: Record<string, string> = {}) {
+  const search = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId, ...extra });
+  if (filters.q?.trim()) search.set("q", filters.q.trim());
+  if (filters.status) search.set("status", filters.status);
+  if (filters.channel) search.set("channel", filters.channel);
+  if (filters.from) search.set("from", filters.from);
+  if (filters.to) search.set("to", filters.to);
+  return search.toString();
+}
+/** One page of the branch's sales; search, filters and totals are done by the server. */
+export function listSalesPage(context: InventoryContext, filters: SalesFilters, page: number, pageSize = 25): Promise<SalesPage> {
+  return inventoryFetch<SalesPage>("/api/sales/page?" + salesQuery(context, filters, { page: String(page), pageSize: String(pageSize) }));
+}
+/** Every matching sale for a download, fetched in batches until the server says there are no more. */
+export async function fetchAllSales(context: InventoryContext, filters: SalesFilters,
+  onProgress?: (count: number) => void, maxBatches = 100): Promise<SavedSale[]> {
+  const all: SavedSale[] = [];
+  let after: string | null = null;
+  for (let batch = 0; batch < maxBatches; batch++) {
+    const result: { items: SavedSale[]; next: string | null } = await inventoryFetch(
+      "/api/sales/export?" + salesQuery(context, filters, after ? { after } : {}));
+    all.push(...result.items);
+    onProgress?.(all.length);
+    if (!result.next) return all;
+    after = result.next;
+  }
+  throw new Error("This export is too large for one file. Narrow the dates or filters and export again.");
+}
+export type BranchToday = { today: { paidSales: number; amountReceived: string; allSales: number } };
+/** Branch-wide paid sales today (Africa/Lagos), counted by the server. */
+export function getBranchToday(context: Pick<InventoryContext, "businessId" | "branchId">): Promise<BranchToday> {
+  const search = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
+  return inventoryFetch<BranchToday>("/api/sales/today?" + search);
+}
 export function getSale(id: string): Promise<SavedSale> {
   return inventoryFetch<SavedSale>("/api/sales/" + encodeURIComponent(id));
 }

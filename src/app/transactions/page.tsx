@@ -13,7 +13,10 @@ import {
 
 import KassaSidebar from "@/components/KassaSidebar";
 import { getInventoryContext, formatNaira } from "@/lib/inventory-client";
-import { listReviewQueue, listSales, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
+import {
+  fetchAllSales, listReviewQueue, listSalesPage, saleStatusLabel,
+  type SalesFilters, type SalesPage, type SavedSale,
+} from "@/lib/sales-client";
 
 type TransactionRow = {
   id: string; reference: string; customer: string; customerDisplay: string; cashier: string;
@@ -141,15 +144,43 @@ function SummaryCard({
   );
 }
 
+const PAGE_SIZE = 25;
+const CHANNEL_FILTERS: Record<string, SalesFilters["channel"]> = {
+  Transfer: "BANK_TRANSFER", Cash: "CASH", POS: "POS", USSD: "USSD", Card: "CARD", "Kassa Wallet": "WALLET",
+};
+const STATUS_FILTERS: Record<string, SalesFilters["status"]> = {
+  Successful: "SUCCESS", Failed: "FAILED", Pending: "PENDING", Cancelled: "CANCELLED",
+  Refunded: "REFUNDED", "Needs review": "NEEDS_REVIEW",
+};
+/** Screen choices become server filters; dates are calendar days in Africa/Lagos (UTC+1). */
+function filtersFor(search: string, channel: string, status: string, period: string): SalesFilters {
+  const lagos = new Date(Date.now() + 3600000);
+  const day = (date: Date) => date.toISOString().slice(0, 10);
+  const today = day(lagos);
+  const back = (days: number) => day(new Date(lagos.getTime() - days * 86400000));
+  const from = period === "Last 7 days" ? back(6) : period === "Last 30 days" ? back(29)
+    : period === "This month" ? today.slice(0, 8) + "01" : period === "This year" ? today.slice(0, 5) + "01-01" : undefined;
+  return {
+    ...(search ? { q: search } : {}),
+    ...(CHANNEL_FILTERS[channel] ? { channel: CHANNEL_FILTERS[channel] } : {}),
+    ...(STATUS_FILTERS[status] ? { status: STATUS_FILTERS[status] } : {}),
+    ...(from ? { from, to: today } : {}),
+  };
+}
+
 export default function TransactionsPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedChannels, setSelectedChannels] = useState("All Channels");
   const [selectedStatuses, setSelectedStatuses] = useState("All statuses");
   const [selected7Days, setSelected7Days] = useState("Last 7 days");
-  const [transactions, setTransactions] = useState<TransactionRow[]>([]);
+  const [pageNumber, setPageNumber] = useState(1);
+  const [result, setResult] = useState<SalesPage | null>(null);
   const [query, setQuery] = useState("");
+  // The search is sent to the server a moment after typing stops.
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState("");
   // Offline sales the server held because they did not match the catalogue.
   const [reviewQueue, setReviewQueue] = useState<SavedSale[]>([]);
 
@@ -159,70 +190,76 @@ export default function TransactionsPage() {
   const selectedBranch = loadedBranch?.selected === branchName ? loadedBranch.name : branchName;
 
   useEffect(() => {
+    const timer = window.setTimeout(() => { setSearch(query.trim()); setPageNumber(1); }, 350);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
     let active = true;
     async function loadSales() {
       setLoading(true);
       try {
         const context = await getInventoryContext();
-        const [sales, held] = await Promise.all([
-          listSales(context),
-          // Held sales can be older than the latest 100, so they are fetched on their own.
-          listReviewQueue(context).catch(() => [] as SavedSale[]),
-        ]);
+        const page = await listSalesPage(context,
+          filtersFor(search, selectedChannels, selectedStatuses, selected7Days), pageNumber, PAGE_SIZE);
         if (!active) return;
         setLoadedBranch({ selected: branchName, name: context.branchName });
-        setTransactions(sales.map(toTransactionRow));
-        setReviewQueue(held);
+        setResult(page);
         setError("");
       } catch (cause) {
         if (active) {
-          setTransactions([]);
-          setReviewQueue([]);
+          setResult(null);
           setError(cause instanceof Error ? cause.message : "Unable to load transactions.");
         }
       } finally { if (active) setLoading(false); }
     }
     void loadSales();
     return () => { active = false; };
+  }, [branchName, search, selectedChannels, selectedStatuses, selected7Days, pageNumber]);
+
+  useEffect(() => {
+    let active = true;
+    // Held sales can be older than the dates in view, so they are fetched on their own.
+    getInventoryContext().then((context) => listReviewQueue(context))
+      .then((held) => { if (active) setReviewQueue(held); })
+      .catch(() => { if (active) setReviewQueue([]); });
+    return () => { active = false; };
   }, [branchName]);
 
-  const now = new Date();
-  const filteredTransactions = transactions.filter((row) => {
-    const search = query.trim().toLowerCase();
-    if (search && !(row.reference + " " + row.customer + " " + row.customerDisplay + " " + row.cashier).toLowerCase().includes(search)) return false;
-    if (selectedChannels !== "All Channels" && row.channel !== selectedChannels) return false;
-    if (selectedStatuses !== "All statuses") {
-      const expected = selectedStatuses === "Successful" ? "Success" : selectedStatuses;
-      if (row.status !== expected) return false;
-    }
-    const date = new Date(row.createdAt);
-    if (selected7Days === "Last 7 days") return date.getTime() >= now.getTime() - 7 * 86400000;
-    if (selected7Days === "Last 30 days") return date.getTime() >= now.getTime() - 30 * 86400000;
-    if (selected7Days === "This month") return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
-    if (selected7Days === "This year") return date.getFullYear() === now.getFullYear();
-    return true;
-  });
-  const successful = filteredTransactions.filter((row) => row.status === "Success" && !row.testMode);
-  const received = successful.reduce((total, row) => total + row.total, 0);
-  const pending = filteredTransactions.filter((row) => row.status === "Pending").length;
-  const failed = filteredTransactions.filter((row) => row.status === "Failed").length;
+  const transactions = (result?.items ?? []).map(toTransactionRow);
+  const total = result?.total ?? 0;
+  const pages = result?.pages ?? 1;
+  const firstRow = total === 0 ? 0 : (pageNumber - 1) * PAGE_SIZE + 1;
+  const lastRow = Math.min(total, (pageNumber - 1) * PAGE_SIZE + transactions.length);
+  // A filter change always starts again from the first page.
+  const choose = (setter: (value: string) => void) => (value: string) => { setter(value); setPageNumber(1); };
 
-  function exportTransactions() {
-    const rows = [["Reference", "Customer", "Cashier", "Channel", "Items", "Amount (NGN)", "Status", "Created At", "Non-live transaction"],
-      ...filteredTransactions.map((row) => [row.reference, row.customer, row.cashier, row.channel,
-        row.items, String(row.total), row.status, row.createdAt, row.testMode ? "YES" : "NO"])];
-    const safe = (value: string) => {
-      const text = /^[=+@-]/.test(value) ? "'" + value : value;
-      return '"' + text.replaceAll('"', '""') + '"';
-    };
-    const csv = rows.map((cells) => cells.map(safe).join(",")).join("\r\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "kassa-sales.csv";
-    anchor.click();
-    URL.revokeObjectURL(url);
+  async function exportTransactions() {
+    if (exporting) return;
+    setExporting("Preparing export…"); setError("");
+    try {
+      const context = await getInventoryContext();
+      const sales = await fetchAllSales(context,
+        filtersFor(search, selectedChannels, selectedStatuses, selected7Days),
+        (count) => setExporting("Exporting " + count.toLocaleString("en-NG") + " sales…"));
+      const rows = [["Reference", "Customer", "Cashier", "Channel", "Items", "Amount (NGN)", "Status", "Created At", "Non-live transaction"],
+        ...sales.map(toTransactionRow).map((row) => [row.reference, row.customer, row.cashier, row.channel,
+          row.items, String(row.total), row.status, row.createdAt, row.testMode ? "YES" : "NO"])];
+      const safe = (value: string) => {
+        const text = /^[=+@-]/.test(value) ? "'" + value : value;
+        return '"' + text.replaceAll('"', '""') + '"';
+      };
+      const csv = rows.map((cells) => cells.map(safe).join(",")).join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "kassa-sales.csv";
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to export transactions.");
+    } finally { setExporting(""); }
   }
 
   return (
@@ -276,7 +313,7 @@ export default function TransactionsPage() {
                 type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search customer or reference"
+                placeholder="Search customer, cashier or reference"
                 className="h-[42px] w-full rounded-[8px] border border-[#D4D9E0] bg-white pl-[40px] pr-[12px] text-[13px] text-[#374151] outline-none placeholder:text-[#9BA4B3] focus:border-[#08745F]"
               />
             </div>
@@ -286,25 +323,25 @@ export default function TransactionsPage() {
               <FilterDropdown
                 selected={selectedChannels}
                 options={["All Channels", "Transfer", "Cash", "POS", "USSD", "Card", "Kassa Wallet"]}
-                onSelect={setSelectedChannels}
+                onSelect={choose(setSelectedChannels)}
               />
 
               <FilterDropdown
                 selected={selectedStatuses}
-                options={["All statuses", "Successful", "Failed", "Pending", "Cancelled", "Refunded"]}
-                onSelect={setSelectedStatuses}
+                options={["All statuses", "Successful", "Failed", "Pending", "Cancelled", "Refunded", "Needs review"]}
+                onSelect={choose(setSelectedStatuses)}
               />
 
               <FilterDropdown
                 selected={selected7Days}
-                options={["Last 7 days", "Last 30 days", "This month", "This year"]}
-                onSelect={setSelected7Days}
+                options={["Last 7 days", "Last 30 days", "This month", "This year", "All time"]}
+                onSelect={choose(setSelected7Days)}
               />
             </div>
 
-            <button type="button" onClick={exportTransactions} disabled={loading || !filteredTransactions.length}
+            <button type="button" onClick={() => void exportTransactions()} disabled={loading || !!exporting || total === 0}
               className="h-[42px] w-full rounded-[8px] border border-[#D4D9E0] bg-white px-[17px] text-[13px] font-semibold text-[#394355] disabled:opacity-50 sm:ml-auto sm:w-auto">
-              Export
+              {exporting || "Export"}
             </button>
           </div>
 
@@ -333,17 +370,17 @@ export default function TransactionsPage() {
           {loading && <p className="mt-4 text-sm text-gray-500">Loading transactions...</p>}
           {/* Summary */}
           <div className="mt-[18px] grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4 lg:gap-5">
-            <SummaryCard title="Total received" value={formatNaira(received)} />
+            <SummaryCard title="Total received" value={formatNaira(result?.summary.received ?? "0")} />
 
             <SummaryCard
               title="Successful"
-              value={String(successful.length)}
+              value={String(result?.summary.successful ?? 0)}
               valueClass="text-[#32651C]"
             />
 
-            <SummaryCard title="Pending" value={String(pending)} valueClass="text-[#8A4F05]" />
+            <SummaryCard title="Pending" value={String(result?.summary.pending ?? 0)} valueClass="text-[#8A4F05]" />
 
-            <SummaryCard title="Failed" value={String(failed)} valueClass="text-[#A42626]" />
+            <SummaryCard title="Failed" value={String(result?.summary.failed ?? 0)} valueClass="text-[#A42626]" />
           </div>
 
           {/* Transactions table */}
@@ -382,7 +419,7 @@ export default function TransactionsPage() {
               </thead>
 
               <tbody>
-                {filteredTransactions.map((transaction) => (
+                {transactions.map((transaction) => (
                   <tr
                     key={transaction.id}
                     className="h-[52px] border-b border-[#EEF0F3] last:border-0"
@@ -428,13 +465,32 @@ export default function TransactionsPage() {
                     </td>
                   </tr>
                 ))}
-                {!loading && filteredTransactions.length === 0 && (
+                {!loading && transactions.length === 0 && (
                   <tr><td colSpan={7} className="px-6 py-10 text-center text-sm text-gray-500">
                     No matching sales have been recorded.
                   </td></tr>
                 )}
               </tbody>
             </table>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[13px] text-[#536074]">
+            <p aria-live="polite">
+              {total === 0 ? "No sales match these filters." :
+                "Showing " + firstRow.toLocaleString("en-NG") + "–" + lastRow.toLocaleString("en-NG") +
+                " of " + total.toLocaleString("en-NG") + " sales. The totals above cover all of them."}
+            </p>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={loading || pageNumber <= 1} onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
+                className="rounded-[8px] border border-[#D4D9E0] bg-white px-4 py-2 font-semibold text-[#394355] disabled:opacity-40">
+                Previous
+              </button>
+              <span>Page {pageNumber.toLocaleString("en-NG")} of {pages.toLocaleString("en-NG")}</span>
+              <button type="button" disabled={loading || pageNumber >= pages} onClick={() => setPageNumber((value) => value + 1)}
+                className="rounded-[8px] border border-[#D4D9E0] bg-white px-4 py-2 font-semibold text-[#394355] disabled:opacity-40">
+                Next
+              </button>
+            </div>
           </div>
 
           <p className="mt-2 text-[11px] text-[#8A93A2] sm:hidden">

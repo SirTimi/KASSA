@@ -33,6 +33,40 @@ export class SalesListQueryDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') businessId!: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') branchId!: string;
 }
+export const SALE_STATUS_FILTERS = ['SUCCESS', 'PENDING', 'FAILED', 'CANCELLED', 'REFUNDED', 'NEEDS_REVIEW'] as const;
+export const SALE_CHANNEL_FILTERS = ['CASH', 'BANK_TRANSFER', 'POS', 'CARD', 'USSD', 'WALLET'] as const;
+
+/** Filters shared by the paged transactions list and its export. */
+export class SalesFilterQueryDto extends SalesListQueryDto {
+  @ApiPropertyOptional({ description: 'Matches the sale reference, customer or cashier name' })
+  @IsOptional() @IsString() @MaxLength(80) q?: string;
+
+  @ApiPropertyOptional({ enum: SALE_STATUS_FILTERS })
+  @IsOptional() @IsIn(SALE_STATUS_FILTERS) status?: (typeof SALE_STATUS_FILTERS)[number];
+
+  @ApiPropertyOptional({ enum: SALE_CHANNEL_FILTERS })
+  @IsOptional() @IsIn(SALE_CHANNEL_FILTERS) channel?: (typeof SALE_CHANNEL_FILTERS)[number];
+
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'First calendar day, Africa/Lagos' })
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Last calendar day (inclusive), Africa/Lagos' })
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
+}
+
+export class SalesPageQueryDto extends SalesFilterQueryDto {
+  @ApiPropertyOptional({ minimum: 1, default: 1 })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100000) page?: number;
+
+  @ApiPropertyOptional({ minimum: 10, maximum: 100, default: 25 })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(10) @Max(100) pageSize?: number;
+}
+
+export class SalesExportQueryDto extends SalesFilterQueryDto {
+  @ApiPropertyOptional({ format: 'uuid', description: 'The "next" value from the previous batch' })
+  @IsOptional() @IsUUID('4') after?: string;
+}
+
 export class ConfirmCashDto {
   @ApiProperty({ example: true, description: 'Explicit confirmation of physical cash receipt' })
   @IsIn([true]) cashReceived!: true;

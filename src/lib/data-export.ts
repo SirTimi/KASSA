@@ -5,7 +5,7 @@ export type ExportSection = "transactions" | "productsInventory" | "customers" |
 export type ExportDateRange = "ALL" | "LAST_30_DAYS" | "LAST_90_DAYS" | "THIS_YEAR";
 export type ExportFormat = "CSV" | "XLSX" | "PDF";
 type Cell = string | number | boolean | null;
-type Dataset = { key: string; title: string; columns: string[]; rows: Cell[][] };
+type Dataset = { key: string; title: string; columns: string[]; rows: Cell[][]; next?: string | null };
 export type BusinessExport = {
   businessId: string;
   generatedAt: string;
@@ -14,11 +14,31 @@ export type BusinessExport = {
   datasets: Dataset[];
 };
 
-export function getBusinessExport(businessId: string, sections: ExportSection[], dateRange: ExportDateRange) {
-  return kassaPost<BusinessExport>(
-    "/api/businesses/" + encodeURIComponent(businessId) + "/export",
-    { sections, dateRange },
-  );
+// Large sections arrive 5,000 records at a time. Each batch says whether more
+// follow ("next"); the rest is fetched here so the file is always complete.
+const MAX_EXTRA_BATCHES = 24;
+export async function getBusinessExport(businessId: string, sections: ExportSection[], dateRange: ExportDateRange,
+  onProgress?: (records: number) => void): Promise<BusinessExport> {
+  const url = "/api/businesses/" + encodeURIComponent(businessId) + "/export";
+  const snapshot = await kassaPost<BusinessExport>(url, { sections, dateRange });
+  const count = () => snapshot.datasets.reduce((sum, dataset) => sum + dataset.rows.length, 0);
+  let extra = 0;
+  for (const dataset of snapshot.datasets) {
+    let after = dataset.next ?? null;
+    while (after) {
+      if (++extra > MAX_EXTRA_BATCHES) {
+        throw new Error("This export is too large for one file. Choose a shorter date range or fewer sections and export again.");
+      }
+      onProgress?.(count());
+      const more = await kassaPost<BusinessExport>(url, { sections: [dataset.key], dateRange, after });
+      const batch = more.datasets.find((item) => item.key === dataset.key);
+      if (!batch) throw new Error("The export was interrupted. Please start it again.");
+      dataset.rows.push(...batch.rows);
+      after = batch.next ?? null;
+    }
+    delete dataset.next;
+  }
+  return snapshot;
 }
 
 // CSV fields are always quoted and protected against spreadsheet formula injection.
