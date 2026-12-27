@@ -122,3 +122,23 @@ export async function downloadPrivateExpenseReceipt(
     );
   }
 }
+/**
+ * Removes a stored receipt after its expense has been deleted. Best effort:
+ * the expense is already gone, so a storage hiccup must not undo that. Only an
+ * object under this exact expense's folder can ever be removed.
+ */
+export async function deletePrivateExpenseReceipt(
+  businessId: string,
+  expenseId: string,
+  objectName: string,
+): Promise<boolean> {
+  const prefix = receiptPrefix(businessId, expenseId);
+  const filename = objectName.slice(prefix.length);
+  if (!objectName.startsWith(prefix) || !/^[a-f0-9-]{36}\.(pdf|png|jpg|webp)$/.test(filename)) return false;
+  try {
+    await getBucket().file(objectName).delete({ ignoreNotFound: true });
+    return true;
+  } catch {
+    return false;
+  }
+}

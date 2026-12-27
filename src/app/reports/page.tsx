@@ -228,6 +228,13 @@ function csvRows(report: AnalyticsReport) {
   add("Failed payment rate (%)", report.summary.failedPaymentRate);
   add("Previous period confirmed sales (NGN)", report.summary.previousPaidSales);
   add("Change from previous period (%)", report.summary.salesChangePercent);
+  if (report.profit) {
+    add("Gross profit on costed items (NGN)", report.profit.grossProfit);
+    add("Units sold with no cost price", report.profit.missingCostUnits);
+    add("Sales of items with no cost price (NGN)", report.profit.uncostedSales);
+    if (report.profit.expenses !== null) add("Expenses in period (NGN)", report.profit.expenses);
+    if (report.profit.netProfit !== null) add("Net profit (NGN)", report.profit.netProfit);
+  }
   add();
   add("Channel", "Paid gross sales (NGN)", "Paid transactions", "Share (%)");
   report.channels.forEach((r) => add(channelNames[r.channel], r.amount, r.paidTransactions, r.sharePct));
@@ -488,6 +495,20 @@ export default function ReportsPage() {
                   ? metrics?.topBranch ? metrics.topBranch.sharePct.toFixed(1) + "% of confirmed revenue" : "No confirmed branch revenue"
                   : String(metrics?.pendingTransactions ?? 0) + " pending sales"}/>
             </div>
+            {report.profit && (
+              <div className="mb-6 grid grid-cols-2 gap-4 px-4 sm:px-6 lg:px-8 lg:grid-cols-3">
+                <SummaryCard label="Gross profit" value={formatMoney(report.profit.grossProfit)}
+                  sub={report.profit.complete
+                    ? "Sales minus the cost of the items sold"
+                    : "Excludes " + report.profit.missingCostUnits.toLocaleString("en-NG") + " units sold with no cost price (" + formatMoney(report.profit.uncostedSales) + " of sales)"}/>
+                {report.profit.expenses !== null && (
+                  <SummaryCard label="Expenses" value={formatMoney(report.profit.expenses)} sub="Dated within this period"/>
+                )}
+                {report.profit.netProfit !== null && (
+                  <SummaryCard label="Net profit" value={formatMoney(report.profit.netProfit)} sub="Gross profit minus expenses"/>
+                )}
+              </div>
+            )}
             <div className="mb-6 grid grid-cols-2 gap-4 px-4 sm:px-6 lg:px-8 lg:grid-cols-3">
               <SummaryCard label="Paid transactions" value={String(metrics?.paidTransactions ?? 0)}/>
               <SummaryCard label="Pending sales" value={String(metrics?.pendingTransactions ?? 0)}

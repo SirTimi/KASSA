@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
 import { CustomersService } from './customers.service';
@@ -41,5 +41,15 @@ export class CustomersController {
     @Body() dto: UpdateCustomerDto,
   ) {
     return this.customers.update(req.userId, customerId, dto);
+  }
+
+  @Delete(':customerId')
+  @ApiOperation({ summary: 'Remove a customer record; their past sales keep the name on the receipt' })
+  remove(
+    @Req() req: AuthenticatedRequest,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Query() query: CustomersScopeDto,
+  ) {
+    return this.customers.remove(req.userId, query.businessId, customerId);
   }
 }

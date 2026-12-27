@@ -23,3 +23,13 @@ export class CreateExpenseDto {
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/)
   spentAt!: string;
 }
+
+/** Any subset of an expense's details; the receipt is managed separately. */
+export class UpdateExpenseDto {
+  @IsOptional() @IsString() @Matches(/^(?:0|[1-9]\d{0,10})\.\d{2}$/)
+  amount?: string;
+  @IsOptional() @IsIn(EXPENSE_CATEGORIES) category?: (typeof EXPENSE_CATEGORIES)[number];
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(500) description?: string;
+  @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  spentAt?: string;
+}

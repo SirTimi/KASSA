@@ -14,7 +14,7 @@ import {
 import KassaSidebar from "@/components/KassaSidebar";
 import { getInventoryContext, formatNaira } from "@/lib/inventory-client";
 import {
-  fetchAllSales, listReviewQueue, listSalesPage, saleStatusLabel,
+  fetchAllSales, listReportedSales, listReviewQueue, listSalesPage, saleStatusLabel, type ReportedSale,
   type SalesFilters, type SalesPage, type SavedSale,
 } from "@/lib/sales-client";
 
@@ -183,6 +183,8 @@ export default function TransactionsPage() {
   const [exporting, setExporting] = useState("");
   // Offline sales the server held because they did not match the catalogue.
   const [reviewQueue, setReviewQueue] = useState<SavedSale[]>([]);
+  const [reported, setReported] = useState<ReportedSale[]>([]);
+  const [showReported, setShowReported] = useState(false);
 
   // Branch selected from the dashboard
   const branchName = useSelectedBranchName();
@@ -223,6 +225,10 @@ export default function TransactionsPage() {
     getInventoryContext().then((context) => listReviewQueue(context))
       .then((held) => { if (active) setReviewQueue(held); })
       .catch(() => { if (active) setReviewQueue([]); });
+    // Problems staff reported to Kassa support, so the business sees them too.
+    getInventoryContext().then((context) => listReportedSales(context))
+      .then((items) => { if (active) setReported(items); })
+      .catch(() => { if (active) setReported([]); });
     return () => { active = false; };
   }, [branchName]);
 
@@ -365,6 +371,31 @@ export default function TransactionsPage() {
                   </li>
                 ))}
               </ul>
+            </section>
+          )}
+          {reported.length > 0 && (
+            <section className="mt-4 rounded-xl border border-gray-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-gray-900">
+                  {reported.length} {reported.length === 1 ? "sale was" : "sales were"} reported to Kassa support in the last 90 days
+                </h2>
+                <button type="button" onClick={() => setShowReported((value) => !value)} className="text-sm font-semibold text-emerald-800">
+                  {showReported ? "Hide" : "Show"}
+                </button>
+              </div>
+              {showReported && (
+                <ul className="mt-3 space-y-2">
+                  {reported.map((item) => (
+                    <li key={item.id} className="rounded-lg border border-gray-100 p-3 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span><b>{formatNaira(item.sale.total)}</b> · {item.reason} · reported by {item.reportedBy} on {new Date(item.reportedAt).toLocaleString("en-NG")}</span>
+                        <Link href={"/transactions/" + encodeURIComponent(item.sale.id)} className="font-semibold text-emerald-800">Open sale</Link>
+                      </div>
+                      <p className="mt-1 break-words text-xs leading-5 text-gray-600">{item.description}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           )}
           {loading && <p className="mt-4 text-sm text-gray-500">Loading transactions...</p>}

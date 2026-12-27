@@ -986,3 +986,150 @@ test('people listed during setup are shown to the owner and can be cleared; unus
   await post('/payments/paystack/initialize', token, { saleId: saleB.id, email: 'x@example.com' }, 404);
   await post('/payments/paystack/webhook', null, { event: 'charge.success' }, 404);
 });
+
+// ---- P3: profit with expenses, reported transactions, edit and delete ----
+test('profit never goes blank, net profit subtracts expenses, and expenses can be edited and deleted', async () => {
+  const user = await prisma.user.create({ data: { email: 'owner-j-' + suffix + '@example.com', fullName: 'Owner J', passwordHash: 'x' } });
+  const owner = tokenFor(user.id);
+  const business = await post('/businesses/onboarding', owner, { businessName: 'Test J ' + suffix, branches: [{ name: 'Main' }] });
+  const scope = { businessId: business.id, branchId: business.branches[0].id };
+  const category = await post('/inventory/categories', owner, { businessId: business.id, name: 'Goods' });
+  const product = extra => post('/inventory/products', owner, { ...scope, categoryId: category.id, currentStock: 50, lowStockThreshold: 1, ...extra });
+  const costed = await product({ name: 'Costed', sku: 'J-1', sellingPrice: '1000.00', costPrice: '600.00' });
+  const uncosted = await product({ name: 'No cost yet', sku: 'J-2', sellingPrice: '500.00' });
+  const sell = async (items, extra = {}) => {
+    const created = await post('/sales', owner, { ...scope, clientRequestId: randomUUID(), channel: 'CASH', items, ...extra });
+    return post('/sales/' + created.id + '/confirm-cash', owner, { cashReceived: true });
+  };
+  await sell([{ productId: costed.id, quantity: 2 }]);                                   // 2,000 revenue, 1,200 cost
+  await sell([{ productId: uncosted.id, quantity: 3 }]);                                 // 1,500 revenue, cost unknown
+  await sell([{ productId: costed.id, quantity: 1 }], { discountAmount: '100.00' });     // 900 after discount, 600 cost
+
+  const today = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() + 3600000 - 86400000).toISOString().slice(0, 10);
+  const expense = await post('/expenses', owner, { ...scope, amount: '400.00', category: 'Transport', description: 'Fuel', spentAt: today });
+  await post('/expenses', owner, { ...scope, amount: '50.00', category: 'Other', description: 'Yesterday', spentAt: yesterday });
+  const profitToday = token => get('/reports/profit-today' + qs(scope), token);
+  const summary = (token, from = today, to = today) => get('/reports/summary' + qs({ businessId: business.id, from, to, granularity: 'day' }), token);
+
+  const first = await profitToday(owner);
+  // 800 + 300 on the costed items; the three uncosted units are reported, not hidden.
+  assert.equal(first.estimatedGrossProfit, '1100.00');
+  assert.equal(first.complete, false);
+  assert.equal(first.missingCostUnits, 3);
+  assert.equal(first.uncostedSales, '1500.00');
+  assert.equal(first.expensesToday, '400.00');
+  assert.equal(first.estimatedNetProfit, '700.00');
+  assert.equal(first.paidSales, 3);
+  const report = (await summary(owner)).profit;
+  assert.deepEqual(report, { grossProfit: '1100.00', complete: false, missingCostUnits: 3, uncostedSales: '1500.00', expenses: '400.00', netProfit: '700.00' });
+  // A range that includes yesterday also includes yesterday's expense.
+  assert.equal((await summary(owner, yesterday, today)).profit.expenses, '450.00');
+
+  // Staff: profit needs "View financial overview"; expenses and net profit stay with the owner.
+  const member = async (name, permissions) => {
+    const person = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: 'x' } });
+    const role = await prisma.businessRole.create({ data: { businessId: business.id, name, permissions } });
+    await prisma.businessMembership.create({ data: { businessId: business.id, userId: person.id, roleId: role.id, branchId: scope.branchId } });
+    return tokenFor(person.id);
+  };
+  const analyst = await member('j-analyst', ['View reports & analytics']);
+  const finance = await member('j-finance', ['View reports & analytics', 'View financial overview']);
+  assert.equal((await summary(analyst)).profit, null);
+  const seen = (await summary(finance)).profit;
+  assert.equal(seen.grossProfit, '1100.00');
+  assert.equal(seen.expenses, null);
+  assert.equal(seen.netProfit, null);
+  assert.equal((await profitToday(finance)).expensesToday, null);
+  await get('/reports/profit-today' + qs(scope), analyst, 403);
+
+  // Editing and deleting an expense changes net profit accordingly.
+  const edit = (token, body, status = 200) => patch('/expenses/' + expense.id + qs({ businessId: business.id }), token, body, status);
+  await edit(owner, {}, 400);
+  await edit(owner, { amount: '0.00' }, 400);
+  await edit(owner, { amount: '12' }, 400);
+  await edit(owner, { category: 'Not a category' }, 400);
+  await edit(finance, { amount: '1.00' }, 403);
+  await patch('/expenses/' + expense.id + qs({ businessId: businessB.id }), b.accessToken, { amount: '1.00' }, 404);
+  await edit(owner, { amount: '250.00', description: 'Fuel and oil', category: 'Maintenance' });
+  const saved = await prisma.expense.findUnique({ where: { id: expense.id } });
+  assert.deepEqual([saved.amount.toString(), saved.description, saved.category], ['250', 'Fuel and oil', 'Maintenance']);
+  assert.equal((await profitToday(owner)).estimatedNetProfit, '850.00');
+  await del('/expenses/' + expense.id + qs({ businessId: business.id }), finance, undefined, 403);
+  await del('/expenses/' + expense.id + qs({ businessId: businessB.id }), b.accessToken, undefined, 404);
+  await del('/expenses/' + expense.id + qs({ businessId: business.id }), owner);
+  await del('/expenses/' + expense.id + qs({ businessId: business.id }), owner, undefined, 404);
+  assert.equal((await profitToday(owner)).estimatedNetProfit, '1100.00');
+
+  // Once every item sold has a cost, the figure is marked complete.
+  const other = await prisma.user.create({ data: { email: 'owner-k-' + suffix + '@example.com', fullName: 'Owner K', passwordHash: 'x' } });
+  const fresh = await post('/businesses/onboarding', tokenFor(other.id), { businessName: 'Test K ' + suffix, branches: [{ name: 'Main' }] });
+  const empty = await get('/reports/profit-today' + qs({ businessId: fresh.id, branchId: fresh.branches[0].id }), tokenFor(other.id));
+  assert.deepEqual([empty.estimatedGrossProfit, empty.complete, empty.missingCostUnits, empty.estimatedNetProfit], ['0.00', true, 0, '0.00']);
+});
+
+test('customers and categories can be removed safely, and people can edit their own profile', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const outsider = await memberOfA('p3-sales-only', ['Manage sales']);
+
+  // Customer: deleting keeps every past sale and the name on its receipt.
+  const customer = await post('/customers', owner, { businessId: businessA.id, fullName: 'Amaka Obi', phone: '08031234567' });
+  const sold = await post('/sales', owner, { ...scopeA(), clientRequestId: randomUUID(), channel: 'CASH', customerId: customer.id, items: [{ productId: productA.id, quantity: 1 }] });
+  await del('/customers/' + customer.id + qs({ businessId: businessA.id }), outsider.token, undefined, 403);
+  await del('/customers/' + customer.id + qs({ businessId: businessB.id }), b.accessToken, undefined, 404);
+  await del('/customers/' + customer.id + qs({ businessId: businessA.id }), owner);
+  await get('/customers/' + customer.id + qs({ businessId: businessA.id }), owner, 404);
+  await del('/customers/' + customer.id + qs({ businessId: businessA.id }), owner, undefined, 404);
+  const kept = await prisma.sale.findUnique({ where: { id: sold.id } });
+  assert.equal(kept.customerId, null);
+  assert.equal(kept.customerNameSnapshot, 'Amaka Obi');
+  assert.equal((await get('/sales/' + sold.id, owner)).customer, 'Amaka Obi');
+
+  // Category: rename, deactivate, and delete only when no product uses it.
+  const used = await prisma.product.findUnique({ where: { id: productA.id }, select: { categoryId: true } });
+  const spare = await post('/inventory/categories', owner, { businessId: businessA.id, name: 'Spare ' + suffix });
+  const renamed = await patch('/inventory/categories/' + spare.id, owner, { businessId: businessA.id, name: 'Seasonal ' + suffix, description: 'Festive stock' });
+  assert.deepEqual([renamed.name, renamed.description, renamed.isActive], ['Seasonal ' + suffix, 'Festive stock', true]);
+  await patch('/inventory/categories/' + spare.id, owner, { businessId: businessA.id, name: 'Rules category' }, 409);
+  await patch('/inventory/categories/' + spare.id, owner, { businessId: businessA.id }, 400);
+  await patch('/inventory/categories/' + spare.id, outsider.token, { businessId: businessA.id, name: 'Nope' }, 403);
+  await patch('/inventory/categories/' + spare.id, b.accessToken, { businessId: businessB.id, name: 'Nope' }, 404);
+  assert.equal((await patch('/inventory/categories/' + spare.id, owner, { businessId: businessA.id, isActive: false })).isActive, false);
+  const refused = await del('/inventory/categories/' + used.categoryId, owner, { businessId: businessA.id }, 409);
+  assert.match(refused.message, /1 product uses this category/);
+  await del('/inventory/categories/' + spare.id, b.accessToken, { businessId: businessB.id }, 404);
+  await del('/inventory/categories/' + spare.id, owner, { businessId: businessA.id });
+  assert.equal(await prisma.category.count({ where: { id: spare.id } }), 0);
+  assert.equal(await prisma.category.count({ where: { id: used.categoryId } }), 1);
+
+  // Profile: name and phone only. Email and anything else is refused.
+  const person = await memberOfA('p3-profile', ['Manage sales']);
+  const updated = await patch('/auth/me', person.token, { fullName: '  Grace   Bello ', phone: '+234 803 000 0000' });
+  assert.deepEqual([updated.fullName, updated.phone], ['Grace Bello', '+234 803 000 0000']);
+  assert.equal((await get('/auth/me', person.token)).fullName, 'Grace Bello');
+  assert.equal((await patch('/auth/me', person.token, { phone: '' })).phone, null);
+  await patch('/auth/me', person.token, {}, 400);
+  await patch('/auth/me', person.token, { phone: '12' }, 400);
+  await patch('/auth/me', person.token, { fullName: '   ' }, 400);
+  await patch('/auth/me', person.token, { email: 'new@example.com' }, 400);
+  await patch('/auth/me', person.token, { isPlatformAdmin: true }, 400);
+  await patch('/auth/me', null, { fullName: 'Nobody' }, 401);
+});
+
+test('the business can see transactions its staff reported to support', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const reporter = await memberOfA('p3-reporter', ['Manage sales', 'View transactions']);
+  const blind = await memberOfA('p3-blind', ['Manage sales']);
+  const sold = await post('/sales', reporter.token, { ...scopeA(), clientRequestId: randomUUID(), channel: 'CASH', items: [{ productId: productA.id, quantity: 1 }] });
+  await post('/sales/' + sold.id + '/confirm-cash', reporter.token, { cashReceived: true });
+  await post('/sales/' + sold.id + '/dispute', reporter.token, { reason: 'Incorrect amount', description: 'Customer was charged twice the shelf price.' });
+  const list = await get('/sales/disputes' + qs(scopeA()), owner);
+  const mine = list.find(row => row.sale.id === sold.id);
+  assert.ok(mine);
+  assert.deepEqual([mine.reason, mine.description, mine.reportedBy, mine.sale.reference], ['Incorrect amount', 'Customer was charged twice the shelf price.', reporter.user.fullName, sold.reference]);
+  assert.equal(list.some(row => row.sale.id === saleB.id), false);
+  await get('/sales/disputes' + qs(scopeA()), blind.token, 403);
+  await get('/sales/disputes' + qs(scopeA()), b.accessToken, 403);
+});

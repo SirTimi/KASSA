@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Menu } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import { formatNaira, getInventoryContext, inventoryFetch, type InventoryContext } from "@/lib/inventory-client";
-import { kassaPost } from "@/lib/kassa-client";
+import { kassaPost, kassaSend } from "@/lib/kassa-client";
 
 const categories = ["Rent", "Utilities", "Salaries", "Transport", "Marketing", "Maintenance", "Office supplies", "Professional fees", "Other"];
 const fieldClass = "mt-1 w-full rounded-lg border border-gray-200 bg-white p-2.5 text-sm";
@@ -49,6 +49,8 @@ export default function ExpensesPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
+  // The expense being corrected, with its editable copy.
+  const [editing, setEditing] = useState<{ id: string; amount: string; category: string; description: string; spentAt: string } | null>(null);
   useEffect(() => {
     const refresh = () => { setContext(null); setData(null); setShowForm(false); setReceiptId(null); setFile(null); setReceiptFile(null); setRevision(v => v + 1); };
     window.addEventListener("branchChanged", refresh);
@@ -91,6 +93,39 @@ export default function ExpensesPage() {
       }
       setNotice(message); setMonth(form.spentAt.slice(0, 7)); setRevision(v => v + 1);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to record expense."); }
+    finally { setBusy(false); }
+  }
+
+  const expenseUrl = (id: string) => "/api/expenses/" + encodeURIComponent(id) + "?businessId=" + encodeURIComponent(context?.businessId ?? "");
+
+  async function saveEdit() {
+    if (!context || !editing || busy) return;
+    const amount = editing.amount.trim();
+    if (!/^(?:0|[1-9]\d{0,10})(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 || !editing.category || !editing.description.trim() || !editing.spentAt) {
+      return setError("Enter a positive amount, category, date and description.");
+    }
+    const [whole, fraction = ""] = amount.split(".");
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await kassaSend("PATCH", expenseUrl(editing.id), {
+        amount: whole + "." + fraction.padEnd(2, "0"), category: editing.category,
+        description: editing.description.trim(), spentAt: editing.spentAt,
+      });
+      setEditing(null); setNotice("Expense updated. Totals and profit now use the corrected figures."); setRevision(v => v + 1);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to update this expense."); }
+    finally { setBusy(false); }
+  }
+
+  async function removeExpense(item: Expense) {
+    if (!context || busy) return;
+    if (!window.confirm("Delete this expense of " + formatNaira(item.amount) + " (" + item.description + ")? It will no longer count in totals or profit" +
+        (item.hasReceipt ? ", and its receipt file is deleted too." : ".") + " This cannot be undone.")) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await kassaSend("DELETE", expenseUrl(item.id));
+      if (editing?.id === item.id) setEditing(null);
+      setNotice("Expense deleted."); setRevision(v => v + 1);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to delete this expense."); }
     finally { setBusy(false); }
   }
 
@@ -153,14 +188,28 @@ export default function ExpensesPage() {
             <input required type="file" accept="application/pdf,image/png,image/jpeg,image/webp" className={fieldClass} onChange={e => setReceiptFile(e.target.files?.[0] ?? null)}/>
             <div className="flex gap-3"><button className={buttonClass} disabled={busy || !receiptFile}>{busy ? "Uploading…" : "Upload receipt"}</button><button type="button" disabled={busy} className="text-sm" onClick={() => { setReceiptId(null); setReceiptFile(null); }}>Cancel</button></div>
           </form>}
+          {editing && <form className="space-y-4 rounded-xl border border-gray-200 bg-white p-5" onSubmit={e => { e.preventDefault(); void saveEdit(); }}>
+            <h2 className="font-semibold">Correct expense</h2>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="text-sm font-medium">Amount (₦)<input required inputMode="decimal" className={fieldClass} value={editing.amount} onChange={e => setEditing(v => v && ({ ...v, amount: e.target.value }))}/></label>
+              <label className="text-sm font-medium">Category<select required className={fieldClass} value={editing.category} onChange={e => setEditing(v => v && ({ ...v, category: e.target.value }))}>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
+              <label className="text-sm font-medium">Date<input required type="date" className={fieldClass} value={editing.spentAt} onChange={e => setEditing(v => v && ({ ...v, spentAt: e.target.value }))}/></label>
+            </div>
+            <label className="block text-sm font-medium">Description<textarea required maxLength={500} rows={2} className={fieldClass} value={editing.description} onChange={e => setEditing(v => v && ({ ...v, description: e.target.value }))}/></label>
+            <div className="flex gap-3"><button className={buttonClass} disabled={busy}>{busy ? "Saving…" : "Save changes"}</button><button type="button" disabled={busy} className="rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm" onClick={() => setEditing(null)}>Cancel</button></div>
+          </form>}
           <section className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
             <div className="border-b border-gray-100 p-5"><h2 className="font-semibold">Expense history</h2><p className="mt-1 text-xs text-gray-500">Latest {data.historyLimit} records across the selected scope; totals include all records.</p></div>
             <table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="border-b border-gray-100 text-xs uppercase text-gray-500"><tr>{["Date", "Description", "Category", "Branch", "Amount", "Receipt"].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
+              <thead className="border-b border-gray-100 text-xs uppercase text-gray-500"><tr>{["Date", "Description", "Category", "Branch", "Amount", "Receipt", "Actions"].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
               <tbody>{items.map(item => <tr key={item.id} className="border-b border-gray-100 last:border-0">
                 <td className="whitespace-nowrap px-4 py-3">{item.spentAt}</td><td className="max-w-xs break-words px-4 py-3">{item.description}</td><td className="px-4 py-3">{item.category}</td><td className="px-4 py-3">{item.branchName}</td><td className="whitespace-nowrap px-4 py-3 font-medium">{formatNaira(item.amount)}</td>
                 <td className="whitespace-nowrap px-4 py-3">{item.hasReceipt ? <a href={receiptUrl(context, item.id)} className="font-medium text-emerald-800 hover:underline">Download</a> : <button type="button" disabled={busy} className="font-medium text-emerald-800 hover:underline" onClick={() => { setReceiptId(item.id); setReceiptFile(null); setShowForm(false); }}>Attach receipt</button>}</td>
-              </tr>)}{!items.length && <tr><td colSpan={6} className="p-5 text-center text-gray-500">No recent records match this period.</td></tr>}</tbody>
+                <td className="whitespace-nowrap px-4 py-3">
+                  <button type="button" disabled={busy} className="font-medium text-emerald-800 hover:underline disabled:opacity-50" onClick={() => { setEditing({ id: item.id, amount: item.amount, category: item.category, description: item.description, spentAt: item.spentAt.slice(0, 10) }); setError(""); setNotice(""); }}>Edit</button>
+                  <button type="button" disabled={busy} className="ml-4 font-medium text-red-700 hover:underline disabled:opacity-50" onClick={() => void removeExpense(item)}>Delete</button>
+                </td>
+              </tr>)}{!items.length && <tr><td colSpan={7} className="p-5 text-center text-gray-500">No recent records match this period.</td></tr>}</tbody>
             </table>
           </section>
         </>}

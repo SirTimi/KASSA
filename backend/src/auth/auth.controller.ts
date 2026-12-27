@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Post, Req, SetMetadata, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Patch, Post, Req, SetMetadata, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AccessTokenGuard, type AuthenticatedRequest } from './access-token.guard';
@@ -9,6 +9,7 @@ import { RegisterDto } from './dto/register.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ConfirmSignupDto } from './dto/confirm-signup.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-recovery.dto';
 import { VerifyEmailDto } from './dto/email-verification.dto';
 import { ALLOW_UNVERIFIED_EMAIL } from './email-verification';
@@ -111,5 +112,14 @@ export class AuthController {
   @ApiOperation({ summary: 'Get the authenticated user profile' })
   getMe(@Req() request: AuthenticatedRequest) {
     return this.auth.getProfile(request.userId);
+  }
+
+  @Patch('me')
+  @UseGuards(AccessTokenGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @ApiOperation({ summary: 'Update your own name and phone number' })
+  updateMe(@Req() request: AuthenticatedRequest, @Body() dto: UpdateProfileDto) {
+    return this.auth.updateProfile(request.userId, dto);
   }
 }

@@ -5,7 +5,12 @@ import {
 
 type Context = { params: Promise<{ segments: string[] }> };
 
-function resolvePath(segments: string[], method: "GET" | "POST" | "PATCH"): string | null {
+function resolvePath(segments: string[], method: "GET" | "POST" | "PATCH" | "DELETE"): string | null {
+  if ((method === "PATCH" || method === "DELETE") && segments.length === 2 && segments[0] === "categories" &&
+      /^[a-f0-9-]{36}$/i.test(segments[1])) {
+    return `categories/${segments[1]}`;
+  }
+  if (method === "DELETE") return null;
   if (method !== "PATCH" && segments.length === 1 && ["categories", "products"].includes(segments[0])) {
     return segments[0];
   }
@@ -33,7 +38,7 @@ function resolvePath(segments: string[], method: "GET" | "POST" | "PATCH"): stri
   return null;
 }
 
-async function handler(request: NextRequest, context: Context, method: "GET" | "POST" | "PATCH") {
+async function handler(request: NextRequest, context: Context, method: "GET" | "POST" | "PATCH" | "DELETE") {
   const token = sessionToken(request);
   if (!token) return unauthorized();
   const { segments } = await context.params;
@@ -72,4 +77,8 @@ export function POST(request: NextRequest, context: Context) {
 
 export function PATCH(request: NextRequest, context: Context) {
   return handler(request, context, "PATCH");
+}
+
+export function DELETE(request: NextRequest, context: Context) {
+  return handler(request, context, "DELETE");
 }

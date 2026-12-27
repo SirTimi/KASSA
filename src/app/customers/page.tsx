@@ -45,9 +45,10 @@ function CustomersPageContent() {
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const action = params.get("added") === "true" ? "added" :
-    params.get("updated") === "true" ? "updated" : null;
+    params.get("updated") === "true" ? "updated" : params.get("deleted") === "true" ? "deleted" : null;
   const showToast = action !== null;
-  const toastText = action === "added" ? "Customer added successfully" : "Customer updated successfully";
+  const toastText = action === "added" ? "Customer added successfully"
+    : action === "deleted" ? "Customer deleted" : "Customer updated successfully";
 
   useEffect(() => {
     if (!action) return;
@@ -273,7 +274,9 @@ function CustomersPageContent() {
           <CheckCircle2 className="shrink-0 text-[#0F4C3A]" size={20}/>
           <div className="min-w-0">
             <p className="text-[13px] font-semibold text-[#182033]">{toastText}</p>
-            <p className="text-[12px] text-[#98A1AE]">The customer record has been saved to your business.</p>
+            <p className="text-[12px] text-[#98A1AE]">{action === "deleted"
+              ? "Their past sales are still on record."
+              : "The customer record has been saved to your business."}</p>
           </div>
           <button type="button" onClick={() => router.replace("/customers")} aria-label="Dismiss notification">
             <X size={14} className="text-[#98A1AE]"/>

@@ -1,3 +1,4 @@
+import { kassaSend } from "@/lib/kassa-client";
 import { getInventoryContext, inventoryFetch, kassaPost } from "@/lib/inventory-client";
 
 export type CustomerRecord = {
@@ -68,4 +69,10 @@ export async function updateCustomer(businessId: string, id: string, input: Cust
     );
   }
   return data as CustomerDetail;
+}
+
+/** Removes the customer record. Their past sales stay, with the name kept on each receipt. */
+export function deleteCustomer(businessId: string, id: string) {
+  return kassaSend<{ deleted: boolean }>("DELETE",
+    "/api/customers/" + encodeURIComponent(id) + "?businessId=" + encodeURIComponent(businessId));
 }

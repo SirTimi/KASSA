@@ -534,6 +534,33 @@ export class SalesService {
     return this.withReview(sale);
   }
 
+  /**
+   * Transactions that staff reported to KASSA support in the last 90 days.
+   * The report itself still goes to support; this is how the business sees
+   * what its own staff raised.
+   */
+  async disputes(userId: string, query: SalesListQueryDto) {
+    await this.checkAccess(userId, query.businessId, query.branchId, 'View transactions');
+    const rows = await this.prisma.saleDispute.findMany({
+      where: {
+        createdAt: { gte: new Date(Date.now() - 90 * 86_400_000) },
+        sale: { businessId: query.businessId, branchId: query.branchId },
+      },
+      orderBy: { createdAt: 'desc' }, take: 100,
+      select: {
+        id: true, reason: true, description: true, createdAt: true,
+        requester: { select: { fullName: true } },
+        sale: { select: { id: true, reference: true, total: true, status: true, createdAt: true } },
+      },
+    });
+    return rows.map((row) => ({
+      id: row.id, reason: row.reason, description: row.description, reportedAt: row.createdAt,
+      reportedBy: row.requester.fullName,
+      sale: { id: row.sale.id, reference: row.sale.reference, total: row.sale.total.toString(),
+        status: row.sale.status, createdAt: row.sale.createdAt },
+    }));
+  }
+
   async getDispute(userId: string, id: string) {
     const sale = await this.getOne(userId, id);
     await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');

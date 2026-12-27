@@ -124,22 +124,35 @@ test('profit uses recorded costs rather than current product costs', async () =>
   const savedFlag = process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED;
   process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED = 'false';
   try {
+    // Profit is now worked out in one SQL query. It must read the cost recorded
+    // on each sale line and must not join the product's current cost.
+    let row = { gross: '12000', uncosted: '0', missingUnits: '0' };
     const prisma = {
       businessMembership: { findUnique: async () => ({ role: { name: 'Owner' }, branchId: scope.branchId }) },
       branch: { findFirst: async () => ({ id: scope.branchId }) },
-      sale: { findMany: async ({ select }) => {
-        assert.equal(select.items.select.unitCostSnapshot, true);
-        assert.equal(select.items.select.product, undefined);
-        return [{ total: '200.00', items: [{ quantity: 2, unitCostSnapshot: '40.00' }] }];
-      } },
+      sale: { count: async () => 1 },
+      expense: { aggregate: async () => ({ _sum: { amount: '20.00' } }) },
+      $queryRaw: async (query) => {
+        const text = query.sql ?? query.strings.join('?');
+        assert.match(text, /"unitCostSnapshot"/);
+        assert.doesNotMatch(text, /"Product"/);
+        return [row];
+      },
     };
     const report = await new ReportsService(prisma).profitToday('owner', scope.businessId, scope.branchId);
     assert.equal(report.estimatedGrossProfit, '120.00');
     assert.equal(report.missingCostUnits, 0);
-    prisma.sale.findMany = async () => [{ total: '200.00', items: [{ quantity: 2, unitCostSnapshot: null }] }];
+    assert.equal(report.complete, true);
+    assert.equal(report.expensesToday, '20.00');
+    assert.equal(report.estimatedNetProfit, '100.00');
+    // Items sold with no cost price no longer blank the figure: they are left
+    // out of it and counted separately.
+    row = { gross: '0', uncosted: '20000', missingUnits: '2' };
     const unknown = await new ReportsService(prisma).profitToday('owner', scope.businessId, scope.branchId);
-    assert.equal(unknown.estimatedGrossProfit, null);
+    assert.equal(unknown.estimatedGrossProfit, '0.00');
+    assert.equal(unknown.complete, false);
     assert.equal(unknown.missingCostUnits, 2);
+    assert.equal(unknown.uncostedSales, '200.00');
   } finally {
     if (savedFlag === undefined) delete process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED;
     else process.env.KASSA_SUBSCRIPTION_FEATURE_GATES_ENABLED = savedFlag;

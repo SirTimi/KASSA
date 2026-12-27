@@ -7,7 +7,7 @@ type RouteContext = { params: Promise<{ action: string }> };
 
 export async function POST(request: NextRequest, { params }: RouteContext) {
   const { action } = await params;
-  if (!["register", "login", "register-invite", "forgot-password", "reset-password", "send-email-code", "verify-email", "signup-verify"].includes(action)) {
+  if (!["register", "login", "register-invite", "forgot-password", "reset-password", "send-email-code", "verify-email", "signup-verify", "change-password"].includes(action)) {
     return NextResponse.json({ message: "Not found" }, { status: 404 });
   }
   const invalid = validateJsonRequest(request);
@@ -21,11 +21,17 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   }
 
   try {
-    if (action === "send-email-code" || action === "verify-email") {
+    if (action === "send-email-code" || action === "verify-email" || action === "change-password") {
       const token = sessionToken(request);
       if (!token) return unauthorized();
       const { status, body } = await forwardToBackend("/auth/" + action, { method: "POST", token, body: input, timeoutMs: 30_000 });
-      return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+      const response = NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+      if (action === "change-password" && status >= 200 && status < 300) {
+        // A new password ends every session on the server; drop this browser's too.
+        response.cookies.delete(SESSION_COOKIE);
+        response.cookies.delete(REMEMBER_COOKIE);
+      }
+      return response;
     }
     const backendPath = action === "register-invite"
       ? "/staff-branches/invitations/register"

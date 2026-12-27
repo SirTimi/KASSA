@@ -66,7 +66,10 @@ export default function DashboardPage() {
   const [canManageCustomers, setCanManageCustomers] = useState(false);
   const [canManageInventory, setCanManageInventory] = useState(false);
   const [canViewProfit, setCanViewProfit] = useState(false);
-  const [profit, setProfit] = useState<{ estimatedGrossProfit: string | null; missingCostUnits: number } | null>(null);
+  const [profit, setProfit] = useState<{
+    estimatedGrossProfit: string | null; missingCostUnits: number; uncostedSales?: string;
+    expensesToday?: string | null; estimatedNetProfit?: string | null;
+  } | null>(null);
   const [profitError, setProfitError] = useState("");
   const [profitNeedsPlan, setProfitNeedsPlan] = useState(false);
   const [isBusinessOwner, setIsBusinessOwner] = useState(false);
@@ -361,9 +364,19 @@ export default function DashboardPage() {
                 : profit.estimatedGrossProfit === null ? "—" : formatNaira(profit.estimatedGrossProfit)}
               subtitle={!canViewProfit ? "Reports permission required"
                 : profitNeedsPlan ? (isBusinessOwner ? "Available on eligible paid plans." : "Ask your business owner about upgrading.")
-                : profitError || (profit?.missingCostUnits ? "Enter missing product costs" : "Based on current cost prices")}
+                : profitError || (profit?.missingCostUnits
+                  ? "Excludes " + profit.missingCostUnits.toLocaleString("en-NG") + (profit.missingCostUnits === 1 ? " unit" : " units") + " sold with no cost price"
+                    + (profit.uncostedSales ? " (" + formatNaira(profit.uncostedSales) + " of sales)" : "")
+                  : "Based on the cost price at the time of each sale")}
               subtitleClass="text-[#70798A]"
               action={profitNeedsPlan && isBusinessOwner ? <Link href="/settings?billing=plans" className="mt-2 inline-block text-xs font-semibold text-[#08745F]">View subscription plans</Link> : undefined}
+            />}
+
+            {canViewProfit && profit && typeof profit.estimatedNetProfit === "string" && <StatCard
+              title="Estimated net profit today"
+              value={formatNaira(profit.estimatedNetProfit)}
+              subtitle={"Gross profit minus " + formatNaira(profit.expensesToday ?? "0") + " of expenses dated today"}
+              subtitleClass="text-[#70798A]"
             />}
 
             <StatCard

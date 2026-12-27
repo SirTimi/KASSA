@@ -116,4 +116,26 @@ export class CustomersService {
     // All fields are restricted to the customer in the caller's business.
     return this.prisma.customer.update({ where: { id: existing.id }, data });
   }
+
+  /**
+   * Removes a customer record. Their past sales stay exactly as they were:
+   * each sale keeps the customer's name as it was written on the receipt.
+   */
+  async remove(userId: string, businessId: string, customerId: string) {
+    await this.requireOwner(userId, businessId);
+    const existing = await this.prisma.customer.findFirst({
+      where: { id: customerId, businessId }, select: { id: true, fullName: true },
+    });
+    if (!existing) throw new NotFoundException('Customer not found in your business');
+    await this.prisma.$transaction(async (tx) => {
+      // Keep the name on old receipts before the link to the record goes.
+      await tx.sale.updateMany({
+        where: { customerId: existing.id, businessId, customerNameSnapshot: null },
+        data: { customerNameSnapshot: existing.fullName },
+      });
+      await tx.sale.updateMany({ where: { customerId: existing.id, businessId }, data: { customerId: null } });
+      await tx.customer.deleteMany({ where: { id: existing.id, businessId } });
+    });
+    return { id: existing.id, deleted: true };
+  }
 }

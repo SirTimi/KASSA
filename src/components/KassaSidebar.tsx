@@ -17,7 +17,8 @@ import {
 type MenuItem = {
   name: string;
   href: string;
-  permission: KassaPermission | "Owner";
+  /** "Everyone" items are shown to any signed-in person, whatever their role. */
+  permission: KassaPermission | "Owner" | "Everyone";
 };
 const offlineItems = [
   { name: "Home", section: "home" },
@@ -40,6 +41,8 @@ const menuItems: MenuItem[] = [
   { name: "Expenses", href: "/expenses", permission: "Owner" },
   { name: "Staff & Branches", href: "/staff-branches", permission: "Manage staff & branches" },
   { name: "Settings", href: "/settings", permission: "Manage business settings" },
+  { name: "My account", href: "/account", permission: "Everyone" },
+  { name: "Help & support", href: "/help", permission: "Everyone" },
 ];
 
 export default function KassaSidebar({
@@ -174,7 +177,7 @@ export default function KassaSidebar({
                 {item.name}
               </a>
             );
-          }) : menuItems.filter((item) => hasBusinessAccess(business, item.permission)).map((item) => {
+          }) : menuItems.filter((item) => item.permission === "Everyone" || hasBusinessAccess(business, item.permission)).map((item) => {
             const active = pathname === item.href ||
               (item.href !== "/dashboard" && pathname.startsWith(item.href));
             return (

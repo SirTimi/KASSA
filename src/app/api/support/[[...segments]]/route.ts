@@ -4,6 +4,9 @@ import { forwardToBackend, sessionToken, unauthorized, upstreamError, validateJs
 type Context = { params: Promise<{ segments?: string[] }> };
 
 function supportedPath(segments: string[], method: "GET" | "POST"): string | null {
+  // A merchant's own conversation with Kassa support.
+  if (method === "GET" && segments.length === 1 && segments[0] === "my-thread") return "/support/my-thread";
+  if (method === "POST" && segments.length === 1 && segments[0] === "message") return "/support/message";
   if (method === "GET" && segments.length === 1 && segments[0] === "inbox") return "/support/inbox";
   if (segments.length >= 2 && segments[0] === "inbox" &&
       /^[0-9a-f-]{36}$/i.test(segments[1])) {

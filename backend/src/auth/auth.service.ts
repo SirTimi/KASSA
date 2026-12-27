@@ -12,6 +12,7 @@ import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-recovery.dto
 import { recoveryConfig, sendRecoveryEmail } from './recovery-email';
 import { requiresEmailVerification, verificationEnabled, sendEmailCode, sendSignupNotice, verifyEmailCode } from './email-verification';
 import { ConfirmSignupDto } from './dto/confirm-signup.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 
 const ACCESS_TOKEN_SECONDS = 15 * 60;
 const REMEMBER_DAYS = 30;
@@ -459,6 +460,24 @@ export class AuthService {
   async sendEmailCode(id: string) { return sendEmailCode(this.prisma, id); }
 
   async verifyEmailCode(id: string, code: string) { return verifyEmailCode(this.prisma, id, code); }
+
+  async updateProfile(id: string, dto: UpdateProfileDto) {
+    const data: { fullName?: string; phone?: string | null } = {};
+    if (dto.fullName !== undefined) {
+      const fullName = dto.fullName.trim().replace(/\s+/g, ' ');
+      if (!fullName) throw new BadRequestException('Enter your full name');
+      data.fullName = fullName;
+    }
+    if (dto.phone !== undefined) {
+      const phone = dto.phone.trim();
+      const digits = phone.replace(/\D/g, '');
+      if (phone && (digits.length < 7 || digits.length > 15)) throw new BadRequestException('Phone number must contain 7–15 digits');
+      data.phone = phone || null;
+    }
+    if (!Object.keys(data).length) throw new BadRequestException('No profile changes provided');
+    await this.prisma.user.update({ where: { id }, data });
+    return this.getProfile(id);
+  }
 
   async getProfile(id: string) {
     const user = await this.prisma.user.findUnique({

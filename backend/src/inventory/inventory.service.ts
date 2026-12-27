@@ -5,7 +5,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
 import {
-  CategoryCreateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
+  CategoryCreateDto, CategoryUpdateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
   InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
 
@@ -105,6 +105,52 @@ export class InventoryService {
       }
       throw error;
     }
+  }
+
+  async updateCategory(userId: string, categoryId: string, dto: CategoryUpdateDto) {
+    await this.requireMembership(userId, dto.businessId, true);
+    const data: { name?: string; description?: string | null; isActive?: boolean } = {};
+    if (dto.name !== undefined) {
+      const name = dto.name.trim();
+      if (!name) throw new BadRequestException('Enter a category name');
+      data.name = name;
+    }
+    if (dto.description !== undefined) data.description = dto.description.trim() || null;
+    if (dto.isActive !== undefined) data.isActive = dto.isActive;
+    if (!Object.keys(data).length) throw new BadRequestException('No category changes provided');
+    try {
+      const changed = await this.prisma.category.updateMany({ where: { id: categoryId, businessId: dto.businessId }, data });
+      if (changed.count !== 1) throw new NotFoundException('Category not found in this business');
+      return this.prisma.category.findUnique({
+        where: { id: categoryId }, select: { id: true, name: true, description: true, isActive: true },
+      });
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        throw new ConflictException('A category with this name already exists');
+      }
+      throw error;
+    }
+  }
+
+  /** A category can only be deleted while no product, active or archived, uses it. */
+  async deleteCategory(userId: string, categoryId: string, businessId: string) {
+    await this.requireMembership(userId, businessId, true);
+    const category = await this.prisma.category.findFirst({
+      where: { id: categoryId, businessId }, select: { id: true, _count: { select: { products: true } } },
+    });
+    if (!category) throw new NotFoundException('Category not found in this business');
+    if (category._count.products > 0) {
+      throw new ConflictException(
+        category._count.products + ' product' + (category._count.products === 1 ? ' uses' : 's use') +
+        ' this category. Move them to another category first, or make this one inactive instead.');
+    }
+    try {
+      await this.prisma.category.deleteMany({ where: { id: categoryId, businessId, products: { none: {} } } });
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2003') throw new ConflictException('A product was just added to this category. Refresh and try again.');
+      throw error;
+    }
+    return { id: categoryId, deleted: true };
   }
 
   async listProducts(userId: string, query: InventoryProductsQueryDto) {
