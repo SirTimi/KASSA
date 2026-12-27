@@ -51,6 +51,39 @@ export async function sendEmailCode(prisma: PrismaService, userId: string) {
   return { verified: false, message: 'Verification code sent. Check your inbox and spam folder.', expiresInSeconds: 600, resendAfterSeconds: 60 };
 }
 
+/**
+ * Tells the owner of an established account that someone tried to sign up with
+ * their email address. It shares the code limits (one a minute, five an hour),
+ * so it cannot be used to flood an inbox, and it never throws: sign-up has to
+ * answer the same way whatever happens here.
+ */
+export async function sendSignupNotice(prisma: PrismaService, userId: string): Promise<void> {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: {
+      id: true, email: true, emailCodeIssuedAt: true, emailCodeWindowAt: true, emailCodeSends: true, emailCodeExpiresAt: true,
+    } });
+    if (!user || user.email.endsWith('@accounts.invalid')) return;
+    const now = new Date();
+    // A code this person is in the middle of entering must not be disturbed.
+    if (user.emailCodeExpiresAt && user.emailCodeExpiresAt > now) return;
+    if (user.emailCodeIssuedAt && now.getTime() - user.emailCodeIssuedAt.getTime() < 60_000) return;
+    const withinWindow = user.emailCodeWindowAt !== null && now.getTime() - user.emailCodeWindowAt.getTime() < 3_600_000;
+    if (withinWindow && user.emailCodeSends >= 5) return;
+    const config = smtpConfig();
+    const claim = await prisma.user.updateMany({
+      where: { id: user.id, emailCodeIssuedAt: user.emailCodeIssuedAt, emailCodeWindowAt: user.emailCodeWindowAt, emailCodeSends: user.emailCodeSends },
+      data: { emailCodeIssuedAt: now, emailCodeWindowAt: withinWindow ? user.emailCodeWindowAt : now, emailCodeSends: withinWindow ? user.emailCodeSends + 1 : 1 },
+    });
+    if (claim.count !== 1) return;
+    await sendSmtpEmail(config, user.email, 'You already have a KASSA account',
+      'Someone tried to create a KASSA account with this email address, but you already have one.\n\n' +
+      'If that was you, sign in with your existing password, or use "Forgot password" on the sign-in page.\n' +
+      'If it was not you, you can ignore this message. Nothing about your account has changed.');
+  } catch {
+    Logger.warn('Sign-up notice delivery failed', 'EmailVerification');
+  }
+}
+
 export async function verifyEmailCode(prisma: PrismaService, userId: string, code: string) {
   if (!verificationEnabled()) throw new ForbiddenException('Email verification is not enabled.');
   if (!/^\d{6}$/.test(code)) throw invalidCode();

@@ -884,3 +884,82 @@ test('a new password must be at least 12 characters wherever it is set', async (
   await post('/auth/change-password', token, { currentPassword: password, newPassword: 'Short-pw-1' }, 400);
   await post('/auth/change-password', token, { currentPassword: password, newPassword: 'Eleven-ch-1' }, 400);
 });
+
+test('with verification on, sign-up answers the same for new and taken emails and signs in only after the code', async () => {
+  const { AuthService } = require('../src/auth/auth.service');
+  const auth = app.get(AuthService);
+  const smtp = require('../src/auth/smtp-email');
+  const original = smtp.sendSmtpEmail;
+  const keys = ['KASSA_EMAIL_VERIFICATION_ENABLED','SMTP_HOST','SMTP_PORT','SMTP_USER','SMTP_PASSWORD','SMTP_FROM'];
+  const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const fresh = 'signup-new-' + suffix + '@example.com';
+  const established = await prisma.user.create({ data: { email: 'signup-old-' + suffix + '@example.com', fullName: 'Old Owner', passwordHash: await require('bcryptjs').hash(password, 4), emailVerificationRequired: true, emailVerifiedAt: new Date() } });
+  const verify = (body, status = 201) => post('/auth/signup/verify', null, body, status);
+  try {
+    Object.assign(process.env, { KASSA_EMAIL_VERIFICATION_ENABLED: 'true', SMTP_HOST: 'mail.example.com', SMTP_PORT: '465', SMTP_USER: 'no-reply@example.com', SMTP_PASSWORD: 'fixture-only', SMTP_FROM: 'no-reply@example.com' });
+    const mail = [];
+    smtp.sendSmtpEmail = async (_config, to, subject, text) => { mail.push({ to, subject, code: text.match(/is: (\d{6})/)?.[1] ?? null }); };
+    const shape = body => JSON.stringify({ ...body, email: 'x', message: body.message.replaceAll(body.email, 'x') });
+
+    // A new email (through the real route): no session, no user id, a code is emailed.
+    const created = await post('/auth/register', null, { email: fresh, fullName: 'New Owner', password });
+    assert.equal(created.pendingVerification, true);
+    for (const leaked of ['accessToken', 'refreshToken', 'user', 'id']) assert.equal(Object.hasOwn(created, leaked), false);
+    assert.deepEqual(mail.map(row => [row.to, !!row.code]), [[fresh, true]]);
+    const firstCode = mail[0].code;
+
+    // An email that already has an account: identical answer, password untouched, owner told by email.
+    const taken = await auth.register({ email: established.email, fullName: 'Someone Else', password: 'Another-password-456!' });
+    assert.equal(shape(taken), shape(created));
+    assert.equal(mail.length, 2);
+    assert.deepEqual([mail[1].to, mail[1].code, mail[1].subject], [established.email, null, 'You already have a KASSA account']);
+    const kept = await prisma.user.findUnique({ where: { id: established.id } });
+    assert.equal(kept.fullName, 'Old Owner');
+    assert.equal(kept.passwordHash, established.passwordHash);
+    // Asking again straight away sends no second notice (no inbox flooding) and still answers the same.
+    assert.equal(shape(await auth.register({ email: established.email, fullName: 'Someone Else', password: 'Another-password-456!' })), shape(created));
+    assert.equal(mail.length, 2);
+    // An account that already runs a business is never overwritten either, confirmed or not.
+    const ownerBefore = await prisma.user.findUnique({ where: { id: a.user.id } });
+    assert.equal(shape(await auth.register({ email: a.user.email, fullName: 'Hijack', password: 'Another-password-456!' })), shape(created));
+    const ownerAfter = await prisma.user.findUnique({ where: { id: a.user.id } });
+    assert.equal(ownerAfter.passwordHash, ownerBefore.passwordHash);
+    assert.equal(ownerAfter.fullName, ownerBefore.fullName);
+
+    // Finishing needs the email, the password chosen and the code. Every failure reads the same.
+    const wrong = [
+      { email: fresh, password, code: firstCode === '000000' ? '000001' : '000000' },
+      { email: fresh, password: 'Wrong-password-000!', code: firstCode },
+      { email: 'nobody-' + suffix + '@example.com', password, code: firstCode },
+    ];
+    const messages = [];
+    for (const body of wrong) messages.push((await verify(body, 400)).message);
+    assert.equal(new Set(messages).size, 1);
+    await verify({ email: fresh, password, code: '12345' }, 400);
+
+    // Someone else re-registering an unfinished sign-up replaces its password and voids the old code,
+    // so whoever reads the inbox ends up with a password only they know.
+    await prisma.user.update({ where: { email: fresh }, data: { emailCodeIssuedAt: new Date(Date.now() - 61000) } });
+    const mine = 'Really-mine-789!';
+    assert.equal(shape(await auth.register({ email: fresh, fullName: 'Real Owner', password: mine })), shape(created));
+    const secondCode = mail.at(-1).code;
+    assert.ok(secondCode && mail.at(-1).to === fresh);
+    await verify({ email: fresh, password, code: secondCode }, 400);      // the earlier password no longer works
+    await verify({ email: fresh, password: mine, code: firstCode === secondCode ? '999999' : firstCode }, 400);
+    await prisma.user.update({ where: { email: fresh }, data: { emailCodeAttempts: 0 } });
+    const done = await verify({ email: fresh, password: mine, code: secondCode });
+    assert.ok(done.accessToken && done.refreshToken);
+    assert.equal(done.user.fullName, 'Real Owner');
+    assert.equal(done.emailVerificationRequired, false);
+    assert.deepEqual(await get('/businesses/mine', done.accessToken), []);
+    await verify({ email: fresh, password: mine, code: secondCode }, 400); // a code works once
+    // Now that it is confirmed, another sign-up attempt cannot touch it.
+    await auth.register({ email: fresh, fullName: 'Late Hijack', password: 'Another-password-456!' });
+    assert.equal((await prisma.user.findUnique({ where: { email: fresh } })).fullName, 'Real Owner');
+  } finally {
+    smtp.sendSmtpEmail = original;
+    for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
+  }
+  // With verification off the route is closed and sign-up behaves as it always has.
+  await verify({ email: fresh, password, code: '123456' }, 403);
+});

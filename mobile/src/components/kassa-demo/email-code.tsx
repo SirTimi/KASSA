@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { confirmEmailCode, requestStatus, sendEmailCode } from './api';
+import { confirmEmailCode, confirmSignupCode, requestStatus, sendEmailCode } from './api';
 import { C } from './theme';
 
+/** A brand-new account that has no session yet: finished with its password plus the code. */
+type PendingSignup = { password: string; resend: () => Promise<unknown> };
 type Props = {
-  /** Token from the sign-in that was stopped for verification; null hides the screen. */
+  /** Token from the sign-in that was stopped for verification. */
   accessToken: string | null;
+  /** Set instead of a token while a new sign-up waits for its code. Neither set hides the screen. */
+  signup?: PendingSignup | null;
   email: string;
   onVerified: () => void;
   onClose: () => void;
@@ -15,20 +19,23 @@ type Props = {
  * Full-screen step shown when the server asks an account to prove its email.
  * A 6-digit code is emailed; entering it lets the interrupted sign-in continue.
  */
-export function EmailCodeModal({ accessToken, email, onVerified, onClose }: Props) {
-  return <Modal visible={!!accessToken} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-    {accessToken ? <CodeEntry key={accessToken} accessToken={accessToken} email={email}
+export function EmailCodeModal({ accessToken, signup, email, onVerified, onClose }: Props) {
+  const open = !!accessToken || !!signup;
+  return <Modal visible={open} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    {open ? <CodeEntry key={accessToken ?? 'signup:' + email} accessToken={accessToken} signup={signup ?? null} email={email}
       onVerified={onVerified} onClose={onClose}/> : null}
   </Modal>;
 }
 
-function CodeEntry({ accessToken, email, onVerified, onClose }: Props & { accessToken: string }) {
+function CodeEntry({ accessToken, signup, email, onVerified, onClose }: Props) {
   const [code, setCode] = useState('');
-  const [sending, setSending] = useState(true);
+  // A new sign-up was already emailed its first code by the sign-up request itself.
+  const [sending, setSending] = useState(!signup);
   const [checking, setChecking] = useState(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(signup ? 'We sent a 6-digit code to ' + email + '. It expires in 10 minutes.' : '');
   const [error, setError] = useState('');
-  const [resendAt, setResendAt] = useState(0);
+  // The server allows one code a minute; a new sign-up has just used that minute.
+  const [resendAt, setResendAt] = useState(() => signup ? Date.now() + 60_000 : 0);
   const [seconds, setSeconds] = useState(0);
   const inFlight = useRef(false);
 
@@ -39,13 +46,20 @@ function CodeEntry({ accessToken, email, onVerified, onClose }: Props & { access
     return cause instanceof Error ? cause.message : fallback;
   };
 
-  const send = async () => {
+  const send = async (opening = false) => {
+    // A new sign-up was emailed its first code by the sign-up request itself.
+    if (opening && signup) return;
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      const result = await sendEmailCode(accessToken);
-      if (result.verified) { onVerified(); return; }
-      setMessage('We sent a 6-digit code to ' + email + '. It expires in 10 minutes.');
+      if (signup) {
+        await signup.resend();
+        setMessage('If a new code was due, it is on its way to ' + email + '. Check your inbox and spam folder.');
+      } else {
+        const result = await sendEmailCode(accessToken ?? '');
+        if (result.verified) { onVerified(); return; }
+        setMessage('We sent a 6-digit code to ' + email + '. It expires in 10 minutes.');
+      }
       setError('');
       setCode('');
     } catch (cause) {
@@ -63,7 +77,7 @@ function CodeEntry({ accessToken, email, onVerified, onClose }: Props & { access
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void send();
+    void send(true);
   });
 
   useEffect(() => {
@@ -79,8 +93,12 @@ function CodeEntry({ accessToken, email, onVerified, onClose }: Props & { access
     inFlight.current = true;
     setChecking(true); setError('');
     try {
-      const result = await confirmEmailCode(accessToken, code);
-      if (!result.verified) throw new Error('Could not confirm your email.');
+      if (signup) {
+        await confirmSignupCode(email, signup.password, code);
+      } else {
+        const result = await confirmEmailCode(accessToken ?? '', code);
+        if (!result.verified) throw new Error('Could not confirm your email.');
+      }
       onVerified();
     } catch (cause) {
       setError(explain(cause, 'Could not confirm your email.'));
