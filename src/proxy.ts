@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  REMEMBER_COOKIE, SESSION_COOKIE, forwardToBackend,
+  REMEMBER_COOKIE, SESSION_COOKIE, clientIpFrom, forwardToBackend,
 } from "@/lib/kassa-server";
 
 // This is only an optimization to decide *when* to ask the backend to refresh.
@@ -44,6 +44,7 @@ export async function proxy(request: NextRequest) {
     const result = await forwardToBackend("/auth/refresh", {
       method: "POST",
       body: { refreshToken: remembered },
+      clientIp: clientIpFrom(request.headers.get("x-forwarded-for")),
     });
     // NestJS POST /auth/refresh currently returns 201; also accept 200.
     if ((result.status === 200 || result.status === 201) && result.body && typeof result.body === "object" &&

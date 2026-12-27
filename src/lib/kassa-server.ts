@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 // This is a server-only helper: never expose the NestJS credentials or JWT to browser code.
@@ -5,17 +6,47 @@ export const SESSION_COOKIE = "kassa_session";
 export const REMEMBER_COOKIE = "kassa_remember";
 const BACKEND_URL = process.env.KASSA_API_URL ?? "http://127.0.0.1:3001";
 
+// NestJS rate limits are per client IP. Every request from this server would
+// otherwise arrive from the same address, so the browser's IP is passed along.
+// KASSA_PROXY_SECRET (same value on the API) proves the header is ours.
+const PROXY_SECRET = process.env.KASSA_PROXY_SECRET ?? "";
+// Number of Google proxies in front of this web server: 1 on Cloud Run,
+// 2 if a load balancer is added in front of it.
+const PROXY_HOPS = Math.max(1, Math.floor(Number(process.env.KASSA_WEB_PROXY_HOPS ?? 1)) || 1);
+
+export function clientIpFrom(forwardedFor: string | null): string | null {
+  // Each proxy appends the address it saw, so count from the right. Anything
+  // further left was supplied by the caller and can be forged.
+  const entries = (forwardedFor ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+  const ip = entries[entries.length - PROXY_HOPS];
+  return ip && /^[0-9a-fA-F:.]{3,45}$/.test(ip) ? ip : null;
+}
+
+async function clientIpHeaders(clientIp?: string | null): Promise<Record<string, string>> {
+  if (PROXY_SECRET.length < 32) return {};
+  let ip = clientIp;
+  if (ip === undefined) {
+    try {
+      ip = clientIpFrom((await headers()).get("x-forwarded-for"));
+    } catch {
+      ip = null; // Not inside a request, so there is no browser address to pass on.
+    }
+  }
+  return ip ? { "X-Kassa-Client-IP": ip, "X-Kassa-Proxy-Secret": PROXY_SECRET } : {};
+}
+
 export type ApiResult = { status: number; body: unknown };
 
 export async function forwardToBackend(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; token?: string; timeoutMs?: number } = {},
+  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; token?: string; timeoutMs?: number; clientIp?: string | null } = {},
 ): Promise<ApiResult> {
   const response = await fetch(`${BACKEND_URL}/api/v1${path}`, {
     method: options.method ?? "GET",
     headers: {
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      ...(await clientIpHeaders(options.clientIp)),
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     cache: "no-store",
@@ -157,10 +188,10 @@ export async function authenticatedRead(
   }
 }
 
-export function forwardRawToBackend(path: string, token: string, options: { method?: "GET" | "POST"; contentType?: string; body?: Uint8Array<ArrayBuffer> } = {}) {
+export async function forwardRawToBackend(path: string, token: string, options: { method?: "GET" | "POST"; contentType?: string; body?: Uint8Array<ArrayBuffer> } = {}) {
   return fetch(BACKEND_URL + "/api/v1" + path, {
     method: options.method ?? "GET",
-    headers: { Authorization: "Bearer " + token, ...(options.contentType ? { "Content-Type": options.contentType } : {}) },
+    headers: { Authorization: "Bearer " + token, ...(options.contentType ? { "Content-Type": options.contentType } : {}), ...(await clientIpHeaders()) },
     ...(options.body ? { body: options.body } : {}),
     cache: "no-store", signal: AbortSignal.timeout(30_000),
   });

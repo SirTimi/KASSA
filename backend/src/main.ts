@@ -1,11 +1,18 @@
 import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  // Cloud Run puts one Google proxy in front of this API, which appends the
+  // caller's real IP to X-Forwarded-For. Trusting exactly that many proxies
+  // makes req.ip the caller's address instead of the proxy's, so rate limits
+  // apply per client. Set TRUST_PROXY_HOPS=2 if a load balancer is added in front.
+  const hops = Number(process.env.TRUST_PROXY_HOPS ?? (process.env.NODE_ENV === 'production' ? 1 : 0));
+  app.set('trust proxy', Number.isInteger(hops) && hops >= 0 ? hops : 0);
   app.setGlobalPrefix('api/v1');
   app.enableCors({
     origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',
