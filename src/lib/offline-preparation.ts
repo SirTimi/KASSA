@@ -57,7 +57,8 @@ export async function prepareCurrentStaffOffline(
 
   if (previous && !sameScope) {
     const unsynced = (await listOfflineSales(previous))
-      .some((sale) => sale.status !== "synced");
+      // Sales held for the owner are already on the server and do not block a switch.
+      .some((sale) => sale.status !== "synced" && sale.status !== "in_review");
     if (unsynced) {
       throw new Error(
         "This account has pending sales for another branch. Sync or back them up before switching branches.",

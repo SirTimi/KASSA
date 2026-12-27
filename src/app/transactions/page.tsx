@@ -13,7 +13,7 @@ import {
 
 import KassaSidebar from "@/components/KassaSidebar";
 import { getInventoryContext, formatNaira } from "@/lib/inventory-client";
-import { listSales, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
+import { listReviewQueue, listSales, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
 
 type TransactionRow = {
   id: string; reference: string; customer: string; customerDisplay: string; cashier: string;
@@ -52,6 +52,7 @@ function StatusBadge({ status }: { status: string }) {
     Success: "bg-[#E8F3DC] text-[#32651C]",
     Failed: "bg-[#FCE5E5] text-[#A42626]",
     Pending: "bg-[#FCEED8] text-[#8A4F05]",
+    "Needs review": "bg-[#FCEED8] text-[#8A4F05]",
     Cancelled: "bg-gray-100 text-gray-600",
     Refunded: "bg-gray-100 text-gray-600",
     "Partial refund": "bg-gray-100 text-gray-600",
@@ -149,6 +150,8 @@ export default function TransactionsPage() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Offline sales the server held because they did not match the catalogue.
+  const [reviewQueue, setReviewQueue] = useState<SavedSale[]>([]);
 
   // Branch selected from the dashboard
   const branchName = useSelectedBranchName();
@@ -161,14 +164,20 @@ export default function TransactionsPage() {
       setLoading(true);
       try {
         const context = await getInventoryContext();
-        const sales = await listSales(context);
+        const [sales, held] = await Promise.all([
+          listSales(context),
+          // Held sales can be older than the latest 100, so they are fetched on their own.
+          listReviewQueue(context).catch(() => [] as SavedSale[]),
+        ]);
         if (!active) return;
         setLoadedBranch({ selected: branchName, name: context.branchName });
         setTransactions(sales.map(toTransactionRow));
+        setReviewQueue(held);
         setError("");
       } catch (cause) {
         if (active) {
           setTransactions([]);
+          setReviewQueue([]);
           setError(cause instanceof Error ? cause.message : "Unable to load transactions.");
         }
       } finally { if (active) setLoading(false); }
@@ -300,6 +309,27 @@ export default function TransactionsPage() {
           </div>
 
           {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
+          {reviewQueue.length > 0 && (
+            <section className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+              <h2 className="text-sm font-semibold text-amber-900">
+                {reviewQueue.length} offline {reviewQueue.length === 1 ? "sale needs" : "sales need"} the owner&apos;s review
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-amber-900">
+                These were collected without internet and did not match the catalogue when uploaded.
+                They are not counted as revenue and no stock has moved until the owner approves them.
+              </p>
+              <ul className="mt-3 space-y-2">
+                {reviewQueue.map((sale) => (
+                  <li key={sale.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3 text-sm">
+                    <span>
+                      <b>{formatNaira(sale.total)}</b> · {sale.cashier} · {new Date(sale.createdAt).toLocaleString("en-NG")}
+                    </span>
+                    <Link href={"/transactions/" + encodeURIComponent(sale.id)} className="font-semibold text-emerald-800">Review</Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {loading && <p className="mt-4 text-sm text-gray-500">Loading transactions...</p>}
           {/* Summary */}
           <div className="mt-[18px] grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4 lg:gap-5">

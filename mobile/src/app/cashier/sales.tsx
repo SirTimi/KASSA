@@ -5,7 +5,7 @@ import { SymbolView } from 'expo-symbols';
 import { useKassaSession, type CheckoutSale } from '@/components/kassa-demo/api';
 import { C, naira } from '@/components/kassa-demo/theme';
 import { KScreen } from '@/components/kassa-demo/ui';
-import { getOfflineSales, type OfflineCashRecord } from '@/components/kassa-demo/offline-cash';
+import { getOfflineSales, type OfflineCashRecord, stillOnDevice } from '@/components/kassa-demo/offline-cash';
 import { useKassaConnectivity } from '@/components/kassa-demo/connectivity';
 
 type DateFilter = 'Today' | 'This week' | 'All';
@@ -80,7 +80,7 @@ export default function Sales() {
         businessId: scope.businessId,
         branchId: scope.branchId,
       });
-      if (isCurrent()) setLocalSales(local.filter(sale => sale.status !== 'SYNCED'));
+      if (isCurrent()) setLocalSales(local.filter(sale => stillOnDevice(sale.status)));
     } catch {
       if (isCurrent()) setLocalSales([]);
     }

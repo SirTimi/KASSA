@@ -3,7 +3,7 @@ import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Print from 'expo-print';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useKassaSession, type CheckoutSale } from '@/components/kassa-demo/api';
-import { getOfflineSales, type OfflineCashRecord } from '@/components/kassa-demo/offline-cash';
+import { getOfflineSales, type OfflineCashRecord, stillOnDevice } from '@/components/kassa-demo/offline-cash';
 import { useKassaConnectivity } from '@/components/kassa-demo/connectivity';
 import { KScreen } from '@/components/kassa-demo/ui';
 import { C } from '@/components/kassa-demo/theme';
@@ -80,7 +80,7 @@ export default function Transactions() {
     if (alive()) { setLoading(true); setError(''); }
     try {
       const saved = await getOfflineSales({ userId: user.id, businessId: scope.businessId, branchId: scope.branchId });
-      if (alive()) setLocal(saved.filter(item => item.status !== 'SYNCED'));
+      if (alive()) setLocal(saved.filter(item => stillOnDevice(item.status)));
     } catch {
       if (alive()) setError('Cannot read the offline queue on this device.');
     }

@@ -170,7 +170,7 @@ export class ReportsService {
         SELECT COUNT(*)::text AS "totalTransactions",
           COUNT(*) FILTER (WHERE ${paid})::text AS "paidTransactions",
           COALESCE(SUM(sale."total") FILTER (WHERE ${paid}), 0)::text AS "paidAmount",
-          COUNT(*) FILTER (WHERE sale."status" IN ('DRAFT', 'PENDING_PAYMENT'))::text AS "pendingTransactions",
+          COUNT(*) FILTER (WHERE sale."status" IN ('DRAFT', 'PENDING_PAYMENT', 'NEEDS_REVIEW'))::text AS "pendingTransactions",
           COUNT(*) FILTER (WHERE payment."status" = 'FAILED')::text AS "failedPayments",
           COUNT(*) FILTER (WHERE payment."status" = 'SUCCEEDED')::text AS "successfulPayments"
         ${current}
@@ -216,19 +216,27 @@ export class ReportsService {
         SELECT item."productId"::text AS "id",
           MAX(item."productNameSnapshot") AS "name",
           SUM(item."quantity")::text AS "quantity",
-          SUM(item."lineTotal" - (ROUND(item."runningSubtotal" * sale."discount" / NULLIF(sale."subtotal", 0), 2) - ROUND((item."runningSubtotal" - item."lineTotal") * sale."discount" / NULLIF(sale."subtotal", 0), 2)))::text AS "amount"
-        FROM (SELECT si.*, SUM(si."lineTotal") OVER (PARTITION BY si."saleId" ORDER BY si."id" ROWS UNBOUNDED PRECEDING) AS "runningSubtotal" FROM "SaleItem" si) item
-        JOIN "Sale" sale ON sale."id" = item."saleId"
-        WHERE sale."businessId" = ${query.businessId}::uuid
-          AND sale."createdAt" >= ${from} AND sale."createdAt" < ${until}
-          ${branchClause}
-          AND sale."status" = 'PAID'
-          AND EXISTS (
-            SELECT 1 FROM "Payment" p WHERE p."saleId" = sale."id" AND p."status" = 'SUCCEEDED'
-              AND COALESCE(p."provider", '') <> 'PAYSTACK_TEST'
-          )
+          SUM(item."lineTotal" - (ROUND(item."runningSubtotal" * item."discount" / NULLIF(item."subtotal", 0), 2) - ROUND((item."runningSubtotal" - item."lineTotal") * item."discount" / NULLIF(item."subtotal", 0), 2)))::text AS "amount"
+        FROM (
+          -- Only this business's paid sales in the date range are read; the
+          -- running subtotal is worked out per sale, so the figures match a
+          -- scan of every sale item while costing a fraction of it.
+          SELECT si."productId", si."productNameSnapshot", si."quantity", si."lineTotal",
+            SUM(si."lineTotal") OVER (PARTITION BY si."saleId" ORDER BY si."id" ROWS UNBOUNDED PRECEDING) AS "runningSubtotal",
+            sale."discount", sale."subtotal"
+          FROM "Sale" sale
+          JOIN "SaleItem" si ON si."saleId" = sale."id"
+          WHERE sale."businessId" = ${query.businessId}::uuid
+            AND sale."createdAt" >= ${from} AND sale."createdAt" < ${until}
+            ${branchClause}
+            AND sale."status" = 'PAID'
+            AND EXISTS (
+              SELECT 1 FROM "Payment" p WHERE p."saleId" = sale."id" AND p."status" = 'SUCCEEDED'
+                AND COALESCE(p."provider", '') <> 'PAYSTACK_TEST'
+            )
+        ) item
         GROUP BY item."productId"
-        ORDER BY SUM(item."lineTotal" - (ROUND(item."runningSubtotal" * sale."discount" / NULLIF(sale."subtotal", 0), 2) - ROUND((item."runningSubtotal" - item."lineTotal") * sale."discount" / NULLIF(sale."subtotal", 0), 2))) DESC
+        ORDER BY SUM(item."lineTotal" - (ROUND(item."runningSubtotal" * item."discount" / NULLIF(item."subtotal", 0), 2) - ROUND((item."runningSubtotal" - item."lineTotal") * item."discount" / NULLIF(item."subtotal", 0), 2))) DESC
         LIMIT 10
       `),
       this.prisma.branch.findMany({

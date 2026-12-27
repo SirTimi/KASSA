@@ -53,7 +53,8 @@ export default function KassaHeaderActions({
     : fullName || activeWorkspace?.userName) ?? "";
   const permittedSales = offlineSectionAllowed("transactions", activeWorkspace ?? null);
   const visibleSales = permittedSales ? sales : [];
-  const alerts = visibleSales.filter((sale) => sale.status !== "synced").length;
+  // A sale waiting for the owner is safely online; it is not an alert for the cashier.
+  const alerts = visibleSales.filter((sale) => sale.status !== "synced" && sale.status !== "in_review").length;
 
   const refreshLocal = useCallback(() => getOfflineWorkspace()
     .then(async workspace => {
@@ -195,6 +196,7 @@ export default function KassaHeaderActions({
                   <p className="text-sm font-semibold">
                     {sale.status === "synced" ? "Cash sale synced" :
                       sale.status === "needs_attention" ? "Sale needs attention" :
+                      sale.status === "in_review" ? "Sale with owner for review" :
                         sale.status === "syncing" ? "Syncing cash sale" : "Cash sale pending"}
                   </p>
                   <p className="text-xs text-gray-600">{formattedMoney(sale.total)}</p>

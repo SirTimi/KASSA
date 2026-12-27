@@ -40,6 +40,8 @@ export type CheckoutSale = {
   customer?: string;
   items: { id: string; productId: string; name: string; quantity: number; unitPrice: string; lineTotal: string }[];
   payments: { channel: string; status: string; confirmedAt: string | null; provider?: string | null }[];
+  /** Set while an offline sale waits for the owner: why it was held. */
+  review?: { heldAt: string | null; reasons: { code: string; message: string; productId?: string }[] } | null;
 };
 export type CatalogItem = {
   id: string;

@@ -176,6 +176,40 @@ export class AuthService {
       throw new ForbiddenException('Platform administrator accounts require a separate managed deletion process');
     }
 
+    // An owner who leaves while staff can still sign in strands the business:
+    // nobody could manage roles, billing or settings again. The owner must
+    // remove the staff and cancel open invitations first.
+    const owned = await this.prisma.businessMembership.findMany({
+      where: { userId, role: { name: 'Owner' } },
+      select: { businessId: true, business: { select: { name: true } } },
+    });
+    for (const membership of owned) {
+      const [staff, invitations] = await Promise.all([
+        this.prisma.businessMembership.count({
+          where: {
+            businessId: membership.businessId, userId: { not: userId },
+            // Staff who already closed their own login cannot sign in and do not block.
+            user: { NOT: { email: { endsWith: '@accounts.invalid' } } },
+          },
+        }),
+        this.prisma.staffInvitation.count({
+          where: {
+            businessId: membership.businessId, acceptedAt: null, revokedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+        }),
+      ]);
+      if (staff > 0 || invitations > 0) {
+        const parts = [
+          staff > 0 ? staff + ' staff member' + (staff === 1 ? '' : 's') : '',
+          invitations > 0 ? invitations + ' pending invitation' + (invitations === 1 ? '' : 's') : '',
+        ].filter(Boolean).join(' and ');
+        throw new ConflictException(
+          membership.business.name + ' still has ' + parts +
+          '. Remove all staff and cancel pending invitations in Staff & Branches before deleting your account.');
+      }
+    }
+
     // Retain the pseudonymous user row for referential integrity of financial
     // transactions, membership history, and audit records; never erase businesses.
     // The previous email is freed for a future independent registration.

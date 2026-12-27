@@ -62,6 +62,17 @@ export class CancelSaleDto {
   reason?: string;
 }
 
+/** The owner's decision on an offline sale that did not match the live catalogue. */
+export class ReviewOfflineSaleDto {
+  @ApiProperty({ enum: ['APPROVE', 'REJECT'], description: 'APPROVE books the sale at the price collected; REJECT cancels it' })
+  @IsIn(['APPROVE', 'REJECT'])
+  decision!: 'APPROVE' | 'REJECT';
+
+  @ApiPropertyOptional({ description: 'Why the owner approved or rejected it' })
+  @IsOptional() @IsString() @MaxLength(300)
+  note?: string;
+}
+
 /** KASSA records the refund; the business returns the money itself. */
 export class RefundSaleDto {
   @ApiProperty({ description: 'Why the sale was refunded' })

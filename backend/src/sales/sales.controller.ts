@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
-import { CancelSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 import { SalesService } from './sales.service';
 import { SaleDisputeDto } from './dto/sale-dispute.dto';
 
@@ -33,6 +33,12 @@ export class SalesController {
   @ApiOperation({ summary: 'List the current cashier’s latest 100 sales for their authorised branch' })
   mine(@Req() request: AuthenticatedRequest, @Query() query: SalesListQueryDto) {
     return this.sales.mine(request.userId, query);
+  }
+
+  @Get('review-queue')
+  @ApiOperation({ summary: 'Offline sales held because they did not match the live catalogue, oldest first' })
+  reviewQueue(@Req() request: AuthenticatedRequest, @Query() query: SalesListQueryDto) {
+    return this.sales.reviewQueue(request.userId, query);
   }
 
   @Get('receiving-accounts')
@@ -84,6 +90,12 @@ export class SalesController {
   @ApiOperation({ summary: 'Cancel a sale that is still awaiting payment; stock is untouched because it was never deducted' })
   cancel(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string, @Body() dto: CancelSaleDto) {
     return this.sales.cancel(request.userId, id, dto);
+  }
+
+  @Post(':saleId/review')
+  @ApiOperation({ summary: 'Owner approves a held offline sale at the price collected, or rejects it' })
+  review(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string, @Body() dto: ReviewOfflineSaleDto) {
+    return this.sales.reviewOffline(request.userId, id, dto);
   }
 
   @Post(':saleId/refund')

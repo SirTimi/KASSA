@@ -209,6 +209,7 @@ export default function OfflineSalesPage() {
   const counts = {
     pending: savedSales.filter((sale) => sale.status === "pending" || sale.status === "syncing").length,
     attention: savedSales.filter((sale) => sale.status === "needs_attention").length,
+    review: savedSales.filter((sale) => sale.status === "in_review").length,
     synced: savedSales.filter((sale) => sale.status === "synced").length,
   };
   const selectedReceipt = savedSales.find((sale) => sale.id === receiptId);
@@ -387,9 +388,10 @@ export default function OfflineSalesPage() {
         </div>
 
         {fresh && offlineSectionAllowed("transactions", workspace) && (
-          <div className="grid grid-cols-3 gap-3 text-center text-sm">
+          <div className="grid grid-cols-2 gap-3 text-center text-sm sm:grid-cols-4">
             <div className="rounded-lg border border-gray-200 bg-white p-3"><b className="block text-xl">{counts.pending}</b>Pending</div>
             <div className="rounded-lg border border-gray-200 bg-white p-3"><b className="block text-xl">{counts.attention}</b>Needs attention</div>
+            <div className="rounded-lg border border-gray-200 bg-white p-3"><b className="block text-xl">{counts.review}</b>With owner</div>
             <div className="rounded-lg border border-gray-200 bg-white p-3"><b className="block text-xl">{counts.synced}</b>Synced</div>
           </div>
         )}
@@ -588,7 +590,9 @@ export default function OfflineSalesPage() {
                 <h3 className="text-xl font-bold">{workspace?.businessName ?? "Kassa merchant"}</h3>
                 <p className="text-sm text-gray-500">{workspace?.branchName}</p>
                 <p className="mt-2 font-bold text-amber-800">
-                  {selectedReceipt.status === "synced" ? "CLOUD SYNCED CASH SALE" : "LOCAL RECEIPT — PENDING CLOUD SYNC"}
+                  {selectedReceipt.status === "synced" ? "CLOUD SYNCED CASH SALE"
+                    : selectedReceipt.status === "in_review" ? "SAVED ONLINE — AWAITING OWNER REVIEW"
+                      : "LOCAL RECEIPT — PENDING CLOUD SYNC"}
                 </p>
                 <p className="text-xs text-gray-500">Issued {new Date(selectedReceipt.recordedAt).toLocaleString("en-NG")}</p>
               </div>
@@ -605,7 +609,9 @@ export default function OfflineSalesPage() {
               <p className="mt-4 text-center text-xs font-semibold text-amber-800">
                 {selectedReceipt.status === "synced"
                   ? "Cloud reference: " + (selectedReceipt.cloudReference ?? "Confirmed")
-                  : "Saved on this device. Awaiting sync."}
+                  : selectedReceipt.status === "in_review"
+                    ? "Cloud reference: " + (selectedReceipt.cloudReference ?? "Saved") + ". Not counted until the owner approves it."
+                    : "Saved on this device. Awaiting sync."}
               </p>
             </div>
             <button type="button" onClick={() => window.print()}
@@ -628,13 +634,14 @@ export default function OfflineSalesPage() {
                   <p className="text-sm font-semibold">{money(sale.total)} · {sale.lines.length} product(s)</p>
                   <p className="text-xs text-gray-500">{new Date(sale.recordedAt).toLocaleString("en-NG")}</p>
                   <p className="mt-1 break-all text-xs text-gray-500">ID: {sale.id}</p>
-                  {sale.lastError && <p className="mt-1 text-xs text-red-700">{sale.lastError}</p>}
+                  {sale.lastError && <p className={"mt-1 text-xs " + (sale.status === "in_review" ? "text-amber-800" : "text-red-700")}>{sale.lastError}</p>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={"rounded-full px-2.5 py-1 text-xs font-semibold " +
                     (sale.status === "synced" ? "bg-emerald-100 text-emerald-800" :
                       sale.status === "needs_attention" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800")}>
                     {sale.status === "needs_attention" ? "Needs attention" :
+                      sale.status === "in_review" ? "With owner for review" :
                       sale.status === "syncing" ? "Syncing" :
                         sale.status === "synced" ? "Synced" : "Pending"}
                   </span>
