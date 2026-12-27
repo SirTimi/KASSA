@@ -1,19 +1,23 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Linking, Pressable, StyleSheet, Text, Vibration, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useAudioPlayer } from 'expo-audio';
 import { SymbolView } from 'expo-symbols';
 import { useKassaSession, type CatalogItem } from '@/components/kassa-demo/api';
 import { useKassaDemo } from '@/components/kassa-demo/store';
-import { C, naira, toKobo } from '@/components/kassa-demo/theme';
+import { C, naira } from '@/components/kassa-demo/theme';
 import { KScreen, KButton, KField } from '@/components/kassa-demo/ui';
+import { createScanGate, findScanned } from '@/components/kassa-demo/scan-rules';
 
 const SCANNER_DARK = '#0C1423';
 const SCANNER_MINT = '#6AEBC2';
 // Small visual barcode guide. CameraView beneath it still scans the real camera feed.
 const guideBars = [2, 1, 3, 1, 1, 4, 2, 1, 3, 1, 2, 4, 1, 2, 1, 3, 2, 1, 4, 2, 1, 3, 1, 2, 1, 4, 2, 1, 3, 2, 1, 2];
 
+// Continuous scanning: the camera stays on, every recognised product goes
+// straight into the sale with a beep and a short vibration, and the cashier
+// moves on to the next item without tapping anything. Payment is a separate step.
 export default function ScanProduct() {
   const router = useRouter();
   const session = useKassaSession();
@@ -21,19 +25,24 @@ export default function ScanProduct() {
   const scope = session.scope;
   const { height } = useWindowDimensions();
   const [permission, askPermission] = useCameraPermissions();
-  const [active, setActive] = useState(true);
-  const [processing, setProcessing] = useState(false);
+  const [focused, setFocused] = useState(true);
+  const [searching, setSearching] = useState(false);
   const [manual, setManual] = useState('');
   const [error, setError] = useState('');
-  const [found, setFound] = useState<CatalogItem | null>(null);
-  const [selectedQty, setSelectedQty] = useState(1);
-  const [added, setAdded] = useState(false);
+  // The item most recently added, shown under the camera with quick − / + controls.
+  const [lastAddedId, setLastAddedId] = useState<string | null>(null);
   const [torch, setTorch] = useState(false);
   const inFlight = useRef(false);
+  const [gate] = useState(() => createScanGate());
+  // Codes the catalogue has already been refreshed for, so an item that cannot
+  // be sold here is reported once instead of being looked up in a loop.
+  const refreshedFor = useRef(new Set<string>());
   const scanBeep = useAudioPlayer(require('../../../assets/sounds/scan-success.wav'));
 
-  // Sound is optional feedback: playback failures must never block product lookup.
-  const playScanBeep = useCallback(() => {
+  // Sound and vibration are optional feedback: a failure must never block a sale.
+  const feedback = useCallback((added: boolean) => {
+    try { Vibration.vibrate(added ? 60 : [0, 70, 90, 70]); } catch { /* No vibration motor or permission. */ }
+    if (!added) return;
     try {
       void scanBeep.seekTo(0).then(() => scanBeep.play()).catch(() => undefined);
     } catch {
@@ -41,116 +50,76 @@ export default function ScanProduct() {
     }
   }, [scanBeep]);
 
+  // Prices and stock are refreshed whenever the scanner is opened online, because
+  // items are matched against the catalogue on this phone to keep scanning instant.
+  const refreshCatalog = useRef(store.refreshCatalog);
+  useEffect(() => { refreshCatalog.current = store.refreshCatalog; });
+  const offlineMode = store.offlineMode;
   useFocusEffect(useCallback(() => {
-    setActive(true);
-    return () => { setActive(false); setTorch(false); };
-  }, []));
+    setFocused(true);
+    if (!offlineMode) void refreshCatalog.current();
+    return () => { setFocused(false); setTorch(false); };
+  }, [offlineMode]));
 
-  const resumeScan = () => {
-    if (processing) return;
-    setError('');
-    setFound(null);
-    setAdded(false);
-    setSelectedQty(1);
-    setManual('');
-    setActive(true);
-  };
+  const fail = useCallback((message: string) => { setError(message); feedback(false); }, [feedback]);
 
-  const lookUp = useCallback(async (barcode: string, fromCamera = false) => {
-    const code = barcode.trim();
-    if (!scope || !session.user) {
-      setError('Sign in and select your branch before scanning.');
+  const lookUp = useCallback(async (raw: string, fromCamera = false) => {
+    const code = raw.trim();
+    if (!code || code.length > 100) return;
+    // While a barcode stays in front of the camera it is reported over and over;
+    // only the first sighting counts until it has been taken away.
+    if (fromCamera && !gate.accept(code, Date.now())) return;
+    if (!scope || !session.user) return fail('Sign in and select your branch before scanning.');
+    if (store.pendingSale) return fail('A payment is pending. Finish it before scanning more products.');
+    if (store.offlineMode && (!store.catalogSavedAt || Date.now() - store.catalogSavedAt > 48 * 60 * 60 * 1000)) {
+      return fail('Offline stock is missing or older than 48 hours. Reconnect and refresh your catalogue.');
+    }
+
+    const matches = findScanned(store.catalog, code);
+    if (matches.length > 1) return fail('More than one product uses this code. Fix the duplicate barcode or SKU before selling it.');
+    if (matches.length === 1) {
+      const product = matches[0];
+      const inSale = store.lines.find(line => line.id === product.id)?.quantity ?? 0;
+      if (product.stock <= inSale) return fail('No more stock is available for ' + product.name + '.');
+      store.add(product.id);
+      setLastAddedId(product.id);
+      setError('');
+      if (!fromCamera) setManual('');
+      feedback(true);
       return;
     }
-    if (store.pendingSale) {
-      setError('A payment is pending. Finish it before scanning more products.');
-      return;
-    }
-    if (!code || code.length > 100 || inFlight.current) return;
 
+    if (store.offlineMode) return fail('This code is not in the products saved on this phone. Reconnect to refresh your catalogue.');
+    // Not on this phone yet: it may have been added since the catalogue was loaded.
+    if (inFlight.current) { gate.forget(code); return; }
     inFlight.current = true;
-    setActive(false);
-    setProcessing(true);
-    setFound(null);
-    setAdded(false);
-    setSelectedQty(1);
-    setError('');
+    setSearching(true);
     try {
-      if (store.offlineMode) {
-        if (!store.catalogSavedAt || Date.now() - store.catalogSavedAt > 48 * 60 * 60 * 1000) {
-          throw new Error('Offline stock is missing or older than 48 hours. Reconnect and refresh your catalogue.');
-        }
-        const normalized = code.toLowerCase();
-        const codes = [normalized];
-        if (/^[0-9]{12}$/.test(normalized)) codes.push('0' + normalized);
-        if (/^0[0-9]{12}$/.test(normalized)) codes.push(normalized.slice(1));
-        const matches = store.catalog.filter(item =>
-          item.sku?.toLowerCase() === normalized ||
-          (item.barcode && codes.includes(item.barcode.toLowerCase())));
-        if (matches.length !== 1) {
-          throw new Error(matches.length
-            ? 'Duplicate barcode in saved stock. Resolve this online before selling.'
-            : 'Barcode not in your saved products. Reconnect to refresh your catalogue.');
-        }
-        const cached = matches[0];
-        const inCart = store.lines.find(line => line.id === cached.id)?.quantity ?? 0;
-        if (cached.stock <= inCart) throw new Error('No more stock is available for ' + cached.name + '.');
-        setFound({
-          id: cached.id, name: cached.name, sku: cached.sku ?? '',
-          barcode: cached.barcode ?? null, category: cached.category,
-          price: cached.price.toFixed(2), stock: cached.stock,
-          lowStockThreshold: cached.lowStockThreshold ?? 0,
-        });
-        if (fromCamera) playScanBeep();
-        setManual('');
-        return;
-      }
-
       const product = await session.request<CatalogItem>(
         'sales/lookup?businessId=' + encodeURIComponent(scope.businessId) +
         '&branchId=' + encodeURIComponent(scope.branchId) +
         '&code=' + encodeURIComponent(code)
       );
-      const cached = store.catalog.find(item => item.id === product.id);
-      if (!cached || toKobo(cached.price) !== toKobo(Number(product.price)) ||
-          cached.stock > product.stock) {
-        await store.refreshCatalog();
-        throw new Error('Stock or prices changed. Your catalogue was refreshed; scan again.');
-      }
-      const inCart = store.lines.find(line => line.id === product.id)?.quantity ?? 0;
-      if (Math.min(cached.stock, product.stock) <= inCart) {
-        throw new Error('No more stock is available for ' + product.name + '.');
-      }
-      setFound(product);
-      if (fromCamera) playScanBeep();
-      setManual('');
+      if (product.stock <= 0) return fail(product.name + ' is out of stock in this branch.');
+      if (refreshedFor.current.has(code)) return fail(product.name + ' cannot be added from this phone yet. Pull the latest products from New sale and try again.');
+      refreshedFor.current.add(code);
+      await store.refreshCatalog();
+      // The catalogue now has it. From the camera, the very next sighting adds
+      // it; a typed code needs one more tap.
+      gate.forget(code);
+      setError(fromCamera ? '' : product.name + ' was just loaded. Tap Find product again to add it.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Barcode lookup failed. Please retry.');
+      fail(cause instanceof Error ? cause.message : 'Barcode lookup failed. Please retry.');
     } finally {
-      setProcessing(false);
+      setSearching(false);
       inFlight.current = false;
     }
-  }, [scope, session, store, playScanBeep]);
+  }, [scope, session, store, gate, fail, feedback]);
 
-  const cartLines = store.lines.flatMap(line => {
-    const product = store.catalog.find(item => item.id === line.id);
-    return product ? [{ line, product }] : [];
-  });
-  const inCart = found ? (store.lines.find(line => line.id === found.id)?.quantity ?? 0) : 0;
-  const cachedFound = found ? store.catalog.find(item => item.id === found.id) : null;
-  const available = found ? Math.max(0, Math.min(found.stock, cachedFound?.stock ?? 0) - inCart) : 0;
-  const canAdd = !!found && !added && !processing && !store.pendingSale &&
-    selectedQty >= 1 && selectedQty <= available;
-  const productTotal = found ? toKobo(Number(found.price)) * selectedQty / 100 : 0;
+  const lastAdded = lastAddedId ? store.catalog.find(item => item.id === lastAddedId) ?? null : null;
+  const lastQuantity = lastAdded ? (store.lines.find(line => line.id === lastAdded.id)?.quantity ?? 0) : 0;
   const scannerHeight = Math.min(395, Math.max(265, height * 0.39));
-
-  const addSelected = () => {
-    if (!found || !canAdd) return;
-    for (let i = 0; i < selectedQty; i += 1) store.add(found.id);
-    setAdded(true);
-    setActive(false);
-    setError('');
-  };
+  const cameraOn = focused && !store.pendingSale;
 
   return <KScreen showBrand={false} showPreviewLabel={false} back={false} nav={false}>
     <View style={s.header}>
@@ -170,13 +139,12 @@ export default function ScanProduct() {
       {permission?.granted ? <CameraView
         style={StyleSheet.absoluteFill}
         facing="back"
-        active={active && !processing && !found && !store.pendingSale}
+        active={cameraOn}
         enableTorch={torch}
         barcodeScannerSettings={{
           barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'code39', 'code93', 'itf14', 'qr', 'datamatrix'],
         }}
-        onBarcodeScanned={active && !processing && !found && !store.pendingSale
-          ? ({ data }) => { void lookUp(data, true); } : undefined}
+        onBarcodeScanned={cameraOn ? ({ data }) => { void lookUp(data, true); } : undefined}
         onMountError={() => setError('Camera unavailable. Use the manual barcode field below.')}
       /> : <View style={s.noCamera}>
         <SymbolView name={{ ios: 'barcode.viewfinder', android: 'qr_code_scanner', web: 'qr_code_scanner' }}
@@ -194,7 +162,7 @@ export default function ScanProduct() {
       <View pointerEvents="none" style={s.frameGuide}>
         <View style={s.cornerTL}/><View style={s.cornerTR}/>
         <View style={s.cornerBL}/><View style={s.cornerBR}/>
-        {!found && <View style={s.guideCenter}>
+        <View style={s.guideCenter}>
           <View style={s.barcodeGuide}>
             {guideBars.map((bar, i) => <View key={i} style={{
               width: bar, height: i % 5 === 0 ? 47 : 41, backgroundColor: '#FFFFFF',
@@ -202,14 +170,12 @@ export default function ScanProduct() {
             }}/>)}
           </View>
           <View style={s.laserLine}/>
-        </View>}
+        </View>
         <View style={s.guideCaption}>
           <Text style={s.guideText}>
-            {processing ? 'Looking up product…' : found ? 'Product identified' : 'Position the barcode within the frame'}
+            {store.pendingSale ? 'Finish the pending payment first' : 'Point at a barcode'}
           </Text>
-          <Text style={s.guideSubtext}>
-            {found ? 'Adjust the quantity below' : 'Scanning happens automatically'}
-          </Text>
+          <Text style={s.guideSubtext}>Each item is added automatically. Keep scanning.</Text>
         </View>
       </View>
       </>}
@@ -217,105 +183,69 @@ export default function ScanProduct() {
 
     {permission?.granted && <View style={s.cameraActions}>
       <Pressable accessibilityRole="button" accessibilityLabel={torch ? 'Turn off flashlight' : 'Turn on flashlight'}
-        disabled={!permission?.granted} onPress={() => setTorch(on => !on)}
-        style={[s.roundAction, torch && s.roundActionActive, !permission?.granted && s.inactive]}>
+        onPress={() => setTorch(on => !on)} style={[s.roundAction, torch && s.roundActionActive]}>
         <SymbolView name={{ ios: 'bolt.fill', android: 'flash_on', web: 'flash_on' }}
           size={20} tintColor={torch ? SCANNER_DARK : '#D2DBE6'}/>
       </Pressable>
       <View style={s.scanningStatus}>
         <SymbolView name={{ ios: 'barcode.viewfinder', android: 'barcode_scanner', web: 'barcode_scanner' }}
           size={20} tintColor={SCANNER_MINT}/>
-        <Text style={s.scanningStatusText}>{processing ? 'Searching' : found ? 'Found' : active && !store.pendingSale ? 'Scanning' : 'Paused'}</Text>
+        <Text style={s.scanningStatusText}>{searching ? 'Searching' : cameraOn ? 'Scanning' : 'Paused'}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Scan another product"
-        onPress={resumeScan} disabled={processing} style={[s.roundAction, processing && s.inactive]}>
-        <SymbolView name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
-          size={20} tintColor="#D2DBE6"/>
-      </Pressable>
+      <View style={s.saleBadge} accessibilityLabel={store.count + ' items in this sale'}>
+        <Text style={s.saleBadgeText}>{store.count}</Text>
+      </View>
     </View>}
 
-    {error ? <View style={s.messageBox}>
+    {error ? <View style={s.messageBox} accessibilityLiveRegion="polite">
       <Text style={s.errorText}>{error}</Text>
-      <Pressable accessibilityRole="button" onPress={resumeScan} style={s.retry}>
-        <Text style={s.retryText}>Try scanning again</Text>
-      </Pressable>
+      <Text style={s.errorHint}>The scanner is still on. Scan the next item or enter the code below.</Text>
     </View> : null}
 
-    {found && <View style={s.foundCard}>
-      <View style={s.foundBanner}>
-        <SymbolView name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }}
-          size={19} tintColor={C.green}/>
-        <Text style={s.foundBannerText}>PRODUCT FOUND</Text>
+    {!error && lastAdded && lastQuantity > 0 && <View style={s.addedStrip} accessibilityLiveRegion="polite">
+      <SymbolView name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }}
+        size={22} tintColor={C.green}/>
+      <View style={s.addedText}>
+        <Text style={s.addedName} numberOfLines={1}>{lastAdded.name} added</Text>
+        <Text style={s.addedDetail}>{naira(lastAdded.price)} each · {lastQuantity} in this sale</Text>
       </View>
-      <View style={s.foundBody}>
-        <View style={s.productPhoto}>
-          <SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }}
-            size={24} tintColor={C.green}/>
-        </View>
-        <View style={s.foundDetails}>
-          <Text style={s.foundName} numberOfLines={2}>{found.name}</Text>
-          <Text style={s.sku} numberOfLines={1}>SKU: {found.sku || '—'}</Text>
-          <Text style={s.foundPrice}>{naira(Number(found.price))}</Text>
-          {available <= 5 && <Text style={s.stockAlert}>{available} left in stock</Text>}
-        </View>
-        <View style={s.qtyBox}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
-            onPress={() => setSelectedQty(q => Math.max(1, q - 1))}
-            disabled={added || selectedQty <= 1} style={[s.qtyButton, (added || selectedQty <= 1) && s.qtyDisabled]}>
-            <Text style={s.qtySymbol}>−</Text>
-          </Pressable>
-          <Text style={s.qtyNumber}>{selectedQty}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Increase quantity"
-            onPress={() => setSelectedQty(q => Math.min(available, q + 1))}
-            disabled={added || selectedQty >= available} style={[s.qtyButton, s.qtyPlus, (added || selectedQty >= available) && s.qtyDisabled]}>
-            <Text style={s.qtyPlusSymbol}>+</Text>
-          </Pressable>
-        </View>
+      <View style={s.qtyBox}>
+        <Pressable accessibilityRole="button" accessibilityLabel={'Remove one ' + lastAdded.name}
+          onPress={() => store.subtract(lastAdded.id)} style={s.qtyButton}>
+          <Text style={s.qtySymbol}>−</Text>
+        </Pressable>
+        <Text style={s.qtyNumber}>{lastQuantity}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={'Add one ' + lastAdded.name}
+          onPress={() => store.add(lastAdded.id)} disabled={lastQuantity >= lastAdded.stock}
+          style={[s.qtyButton, s.qtyPlus, lastQuantity >= lastAdded.stock && s.qtyDisabled]}>
+          <Text style={s.qtyPlusSymbol}>+</Text>
+        </Pressable>
       </View>
-      <Pressable accessibilityRole="button"
-        accessibilityLabel={added ? 'Product added to sale' : 'Add selected product to sale'}
-        disabled={!canAdd} onPress={addSelected}
-        style={[s.addButton, !canAdd && s.addDisabled]}>
-        <Text style={s.addButtonText}>
-          {added ? 'Added to sale' : 'Add to sale — ' + naira(productTotal)}
-        </Text>
-      </Pressable>
     </View>}
 
-    <View style={s.saleCard}>
-      <View style={s.saleHeading}>
-        <Text style={s.saleTitle}>Current sale</Text>
+    <View style={s.payBar}>
+      <View style={s.payBarText}>
         <Text style={s.saleItemCount}>{store.count} {store.count === 1 ? 'item' : 'items'}</Text>
-      </View>
-      {cartLines.length ? cartLines.map(({ line, product }) => <View key={line.id} style={s.saleLine}>
-        <Text style={s.saleProduct} numberOfLines={2}>{product.name} × {line.quantity}</Text>
-        <Text style={s.lineAmount}>
-          {naira(toKobo(product.price) * line.quantity / 100)}
-        </Text>
-      </View>) : <Text style={s.emptyCart}>No items added yet. Scan a barcode to begin.</Text>}
-      <View style={s.saleDivider}/>
-      <View style={s.saleTotalRow}>
-        <Text style={s.saleTotalLabel}>Sale total</Text>
-        <Text style={s.saleTotalAmount}
+        <Text style={s.saleTotalAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
           accessibilityLabel={'Current sale total ' + naira(store.total)}>{naira(store.total)}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Proceed to payment"
+      <Pressable accessibilityRole="button" accessibilityLabel="Review the sale and take payment"
         disabled={!store.count}
-        onPress={() => router.push('/cashier/payment')}
-        style={[s.proceedButton, !store.count && s.proceedDisabled]}>
-        <Text style={[s.proceedText, !store.count && s.proceedTextDisabled]}>Proceed to payment</Text>
+        onPress={() => router.push({ pathname: '/cashier/review-sale', params: { from: 'scan' } })}
+        style={[s.payButton, !store.count && s.proceedDisabled]}>
+        <Text style={[s.proceedText, !store.count && s.proceedTextDisabled]}>Review & pay</Text>
       </Pressable>
-      {permission?.granted && <Pressable accessibilityRole="button" disabled={processing} onPress={resumeScan} style={[s.scanAnother, processing && s.inactive]}>
-        <Text style={s.scanAnotherText}>Scan another item</Text>
-      </Pressable>}
     </View>
+    <Text style={s.payHint}>
+      {store.count ? 'Quantities, discount and payment are on the next screen.' : 'No items yet. Scan a barcode to begin.'}
+    </Text>
 
     <View style={s.manualSection}>
       <Text style={s.manualTitle}>Enter barcode or SKU manually</Text>
       <KField label="Product code" value={manual} onChangeText={setManual}
         placeholder="Enter product barcode or SKU"/>
-      <KButton text={processing ? 'Searching…' : 'Find product'}
-        disabled={!manual.trim() || processing || !!store.pendingSale}
+      <KButton text={searching ? 'Searching…' : 'Find product'}
+        disabled={!manual.trim() || searching || !!store.pendingSale}
         onPress={() => { void lookUp(manual); }}/>
     </View>
   </KScreen>;
@@ -350,23 +280,10 @@ const s = StyleSheet.create({
   cameraActions: { backgroundColor: SCANNER_DARK, marginHorizontal: -24, paddingTop: 18, paddingBottom: 22, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 28 },
   roundAction: { height: 45, width: 45, borderRadius: 23, backgroundColor: '#252F43', justifyContent: 'center', alignItems: 'center' },
   roundActionActive: { backgroundColor: SCANNER_MINT },
-  inactive: { opacity: 0.45 },
   scanningStatus: { alignItems: 'center', justifyContent: 'center', gap: 4, width: 90 },
   scanningStatusText: { fontSize: 11, color: '#BDC9D4' },
   messageBox: { borderRadius: 9, backgroundColor: '#FFF3ED', borderWidth: 1, borderColor: '#F8D1BF', padding: 12, marginTop: 14 },
   errorText: { color: C.danger, fontSize: 13, lineHeight: 19 },
-  retry: { alignSelf: 'flex-start', marginTop: 9, paddingVertical: 5 },
-  retryText: { color: C.green, fontWeight: '800', fontSize: 13 },
-  foundCard: { marginTop: 18, borderWidth: 1.5, borderColor: C.green, borderRadius: 12, overflow: 'hidden', backgroundColor: C.white },
-  foundBanner: { backgroundColor: '#DDF6EE', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, paddingVertical: 10, gap: 7 },
-  foundBannerText: { fontSize: 12, color: C.greenDark, fontWeight: '800', letterSpacing: 0.3 },
-  foundBody: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13 },
-  productPhoto: { width: 52, height: 56, borderRadius: 9, backgroundColor: C.mint, borderWidth: 1, borderColor: C.mintBorder, alignItems: 'center', justifyContent: 'center' },
-  foundDetails: { flex: 1, minWidth: 0 },
-  foundName: { color: C.title, fontWeight: '800', fontSize: 14 },
-  sku: { color: C.muted, fontSize: 11, marginTop: 4 },
-  foundPrice: { color: C.green, fontSize: 17, fontWeight: '800', marginTop: 3 },
-  stockAlert: { color: C.orange, backgroundColor: '#FFF0D7', alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, marginTop: 5 },
   qtyBox: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   qtyButton: { backgroundColor: '#EDF1F2', minWidth: 29, height: 30, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
   qtyDisabled: { opacity: 0.45 },
@@ -374,27 +291,22 @@ const s = StyleSheet.create({
   qtyNumber: { minWidth: 18, textAlign: 'center', fontWeight: '800', color: C.title, fontSize: 14 },
   qtyPlus: { backgroundColor: C.green },
   qtyPlusSymbol: { fontSize: 19, fontWeight: '800', color: C.white },
-  addButton: { backgroundColor: C.green, marginHorizontal: 13, marginBottom: 13, borderRadius: 7, paddingVertical: 13, paddingHorizontal: 12, alignItems: 'center' },
-  addDisabled: { opacity: 0.6 },
-  addButtonText: { fontSize: 14, fontWeight: '800', color: C.white },
-  saleCard: { marginTop: 19, padding: 16, backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12 },
-  saleHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 },
-  saleTitle: { fontWeight: '800', color: C.title, fontSize: 17 },
   saleItemCount: { fontWeight: '800', color: C.green, fontSize: 13 },
-  saleLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingVertical: 7 },
-  saleProduct: { color: C.text, fontSize: 13, flex: 1, minWidth: 0 },
-  lineAmount: { color: C.title, fontSize: 13, fontWeight: '800', maxWidth: '48%', textAlign: 'right', flexShrink: 1 },
-  emptyCart: { color: C.muted, fontSize: 13, marginBottom: 6 },
-  saleDivider: { borderTopWidth: 1, borderColor: C.border, marginTop: 10, marginBottom: 10 },
-  saleTotalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 13 },
-  saleTotalLabel: { color: C.title, fontSize: 14, fontWeight: '800' },
   saleTotalAmount: { color: C.green, fontSize: 21, fontWeight: '800', maxWidth: '69%', textAlign: 'right', flexShrink: 1 },
-  proceedButton: { borderRadius: 8, backgroundColor: C.green, paddingVertical: 14, alignItems: 'center' },
   proceedDisabled: { backgroundColor: '#DCE7E2' },
   proceedText: { fontSize: 15, fontWeight: '800', color: C.white },
   proceedTextDisabled: { color: '#455C51' },
-  scanAnother: { alignSelf: 'stretch', alignItems: 'center', paddingVertical: 12, marginTop: 10, borderWidth: 1, borderColor: C.green, borderRadius: 8, minHeight: 44 },
-  scanAnotherText: { color: C.green, fontSize: 13, fontWeight: '800' },
+  errorHint: { color: C.muted, fontSize: 12, marginTop: 6 },
+  saleBadge: { height: 45, minWidth: 45, paddingHorizontal: 10, borderRadius: 23, backgroundColor: SCANNER_MINT, justifyContent: 'center', alignItems: 'center' },
+  saleBadgeText: { color: SCANNER_DARK, fontWeight: '800', fontSize: 16 },
+  addedStrip: { marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1.5, borderColor: C.green, backgroundColor: '#F1FBF7', borderRadius: 12, padding: 12 },
+  addedText: { flex: 1, minWidth: 0 },
+  addedName: { color: C.title, fontWeight: '800', fontSize: 14 },
+  addedDetail: { color: C.muted, fontSize: 12, marginTop: 3 },
+  payBar: { marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12 },
+  payBarText: { flex: 1, minWidth: 0 },
+  payButton: { borderRadius: 8, backgroundColor: C.green, paddingVertical: 14, paddingHorizontal: 20, alignItems: 'center' },
+  payHint: { color: C.muted, fontSize: 12, marginTop: 8, marginBottom: 6 },
   manualSection: { marginTop: 8, marginBottom: 16 },
   manualTitle: { fontSize: 16, fontWeight: '800', color: C.title, marginBottom: 14 },
 });
