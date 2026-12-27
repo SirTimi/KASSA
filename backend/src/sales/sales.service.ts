@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { saleDiscountKobo } from './sale-discount';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
-import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesExportQueryDto, SalesFilterQueryDto, SalesListQueryDto, SalesPageQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { Prisma } from '../generated/prisma/client';
 
 function toKobo(value: string): bigint {
   if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(value)) throw new BadRequestException('Invalid product price');
@@ -14,6 +15,26 @@ function toKobo(value: string): bigint {
 function money(value: bigint): string {
   return (value / 100n).toString() + '.' + (value % 100n).toString().padStart(2, '0');
 }
+
+const EXPORT_BATCH = 2000;
+// Africa/Lagos is UTC+01:00 all year, so a Lagos calendar day starts at 23:00 UTC the day before.
+function lagosDayStart(day: string): Date {
+  const millis = Date.parse(day + 'T00:00:00Z');
+  if (!Number.isFinite(millis) || new Date(millis).toISOString().slice(0, 10) !== day) {
+    throw new BadRequestException('Invalid calendar date');
+  }
+  return new Date(millis - 3_600_000);
+}
+function lagosToday(): { start: Date; end: Date } {
+  const start = lagosDayStart(new Date(Date.now() + 3_600_000).toISOString().slice(0, 10));
+  return { start, end: new Date(start.getTime() + 86_400_000) };
+}
+// Real money received: paid, confirmed, and not a Paystack test payment.
+const RECEIVED = {
+  status: 'PAID' as const,
+  payments: { some: { status: 'SUCCEEDED' as const } },
+  NOT: { payments: { some: { provider: 'PAYSTACK_TEST' } } },
+};
 
 // An offline sale keeps the time the cashier recorded it. Without a limit a
 // sale could be dated into any past period, so anything older is refused.
@@ -375,6 +396,107 @@ export class SalesService {
       include: this.include, orderBy: { createdAt: 'desc' }, take: 100,
     });
     return sales.map((sale) => this.serialize(sale));
+  }
+
+  /** Turns the list filters into one database condition, always inside the caller's branch. */
+  private salesWhere(query: SalesFilterQueryDto): Prisma.SaleWhereInput {
+    const and: Prisma.SaleWhereInput[] = [];
+    const from = query.from ? lagosDayStart(query.from) : null;
+    const until = query.to ? new Date(lagosDayStart(query.to).getTime() + 86_400_000) : null;
+    if (from && until && until <= from) throw new BadRequestException('The end date is before the start date');
+    if (from || until) and.push({ createdAt: { ...(from ? { gte: from } : {}), ...(until ? { lt: until } : {}) } });
+    const q = query.q?.trim();
+    if (q) {
+      const contains = { contains: q, mode: 'insensitive' as const };
+      and.push({ OR: [
+        { reference: contains }, { customerNameSnapshot: contains },
+        { customer: { fullName: contains } }, { cashier: { fullName: contains } },
+      ] });
+    }
+    if (query.channel) and.push({ payments: { some: { channel: query.channel } } });
+    const failed = { payments: { some: { status: 'FAILED' as const } } };
+    if (query.status === 'SUCCESS') and.push({ status: 'PAID' });
+    else if (query.status === 'PENDING') and.push({ status: { in: ['PENDING_PAYMENT', 'DRAFT'] }, NOT: failed });
+    else if (query.status === 'FAILED') and.push(failed);
+    else if (query.status === 'CANCELLED') and.push({ status: 'CANCELLED' });
+    else if (query.status === 'REFUNDED') and.push({ status: { in: ['REFUNDED', 'PARTIALLY_REFUNDED'] } });
+    else if (query.status === 'NEEDS_REVIEW') and.push({ status: 'NEEDS_REVIEW' });
+    return { businessId: query.businessId, branchId: query.branchId, AND: and };
+  }
+
+  /**
+   * One page of the branch's sales, searched and filtered in the database, with
+   * totals worked out over every matching sale rather than the rows on screen.
+   */
+  async page(userId: string, query: SalesPageQueryDto) {
+    await this.checkAccess(userId, query.businessId, query.branchId, 'View transactions');
+    const where = this.salesWhere(query);
+    const pageSize = query.pageSize ?? 25;
+    const page = query.page ?? 1;
+    const [total, sales, received, pending, failed] = await Promise.all([
+      this.prisma.sale.count({ where }),
+      this.prisma.sale.findMany({
+        where, include: this.include,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize, take: pageSize,
+      }),
+      this.prisma.sale.aggregate({ where: { AND: [where, RECEIVED] }, _count: { _all: true }, _sum: { total: true } }),
+      this.prisma.sale.count({ where: { AND: [where, {
+        status: { in: ['PENDING_PAYMENT', 'DRAFT'] }, NOT: { payments: { some: { status: 'FAILED' } } },
+      }] } }),
+      this.prisma.sale.count({ where: { AND: [where, { payments: { some: { status: 'FAILED' } } }] } }),
+    ]);
+    return {
+      items: sales.map((sale) => this.serialize(sale)),
+      page, pageSize, total, pages: Math.max(1, Math.ceil(total / pageSize)),
+      summary: {
+        received: received._sum.total?.toString() ?? '0.00',
+        successful: received._count._all, pending, failed,
+      },
+    };
+  }
+
+  /**
+   * The same filtered sales in batches for a download. The caller repeats the
+   * request with "after" set to the previous "next" until it is null, so an
+   * export is complete however many sales there are.
+   */
+  async exportBatch(userId: string, query: SalesExportQueryDto) {
+    await this.checkAccess(userId, query.businessId, query.branchId, 'View transactions');
+    const where = this.salesWhere(query);
+    if (query.after && !(await this.prisma.sale.findFirst({
+      where: { id: query.after, businessId: query.businessId, branchId: query.branchId }, select: { id: true },
+    }))) throw new BadRequestException('Export position is no longer valid. Start the export again.');
+    const sales = await this.prisma.sale.findMany({
+      where, include: this.include,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(query.after ? { cursor: { id: query.after }, skip: 1 } : {}),
+      take: EXPORT_BATCH + 1,
+    });
+    const batch = sales.slice(0, EXPORT_BATCH);
+    return {
+      items: batch.map((sale) => this.serialize(sale)),
+      next: sales.length > EXPORT_BATCH ? batch[batch.length - 1].id : null,
+    };
+  }
+
+  /** Branch-wide figures for today (Africa/Lagos), counted in the database. */
+  async branchToday(userId: string, query: SalesListQueryDto) {
+    await this.checkAccess(userId, query.businessId, query.branchId, 'View transactions');
+    const { start, end } = lagosToday();
+    const scope = { businessId: query.businessId, branchId: query.branchId, createdAt: { gte: start, lt: end } };
+    const [received, all] = await Promise.all([
+      this.prisma.sale.aggregate({ where: { ...scope, ...RECEIVED }, _count: { _all: true }, _sum: { total: true } }),
+      this.prisma.sale.count({ where: scope }),
+    ]);
+    return {
+      scope: { businessId: query.businessId, branchId: query.branchId, timezone: 'Africa/Lagos' },
+      today: {
+        paidSales: received._count._all,
+        amountReceived: received._sum.total?.toString() ?? '0.00',
+        allSales: all,
+      },
+    };
   }
 
   // Only sales created by this cashier, within their authorised branch.

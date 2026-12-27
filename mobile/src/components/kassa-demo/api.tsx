@@ -65,7 +65,26 @@ function urlFor(path: string): string {
 }
 
 class HttpError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
+}
+
+/**
+ * The server will not release business data until this account confirms its
+ * email with a 6-digit code. Carries the short-lived token needed to do that.
+ */
+export class EmailVerificationRequired extends Error {
+  constructor(readonly accessToken: string) { super('Confirm your email address to continue.'); }
+}
+const needsEmailVerification = (error: unknown) =>
+  error instanceof HttpError && error.status === 403 && error.code === 'EMAIL_VERIFICATION_REQUIRED';
+/** HTTP status of a failed KASSA request, or null for network and other errors. */
+export const requestStatus = (error: unknown): number | null => error instanceof HttpError ? error.status : null;
+
+export function sendEmailCode(accessToken: string) {
+  return http<{ verified: boolean; message?: string }>('auth/send-email-code', accessToken, {}, 'POST');
+}
+export function confirmEmailCode(accessToken: string, code: string) {
+  return http<{ verified: boolean }>('auth/verify-email', accessToken, { code }, 'POST');
 }
 
 async function http<T>(path: string, token?: string, body?: unknown, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> {
@@ -81,9 +100,10 @@ async function http<T>(path: string, token?: string, body?: unknown, method?: 'G
   });
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = result && typeof result === 'object' ? result as { message?: string | string[] } : null;
+    const error = result && typeof result === 'object' ? result as { message?: string | string[]; code?: unknown } : null;
     const message = Array.isArray(error?.message) ? error.message.join(', ') : error?.message;
-    throw new HttpError(typeof message === 'string' ? message : 'Request failed (' + response.status + ').', response.status);
+    throw new HttpError(typeof message === 'string' ? message : 'Request failed (' + response.status + ').', response.status,
+      typeof error?.code === 'string' ? error.code : undefined);
   }
   return result as T;
 }
@@ -130,7 +150,12 @@ export async function onboardMerchantBusiness(details: MerchantRegistration): Pr
   const signedIn = await http<LoginResponse>('auth/login', undefined, {
     email: details.email.trim().toLowerCase(), password: details.password, rememberMe: false,
   });
-  const existing = await http<Business[]>('businesses/mine', signedIn.accessToken);
+  let existing: Business[];
+  try { existing = await http<Business[]>('businesses/mine', signedIn.accessToken); }
+  catch (error) {
+    if (needsEmailVerification(error)) throw new EmailVerificationRequired(signedIn.accessToken);
+    throw error;
+  }
   if (existing.length > 0) return;
   await http('businesses/onboarding', signedIn.accessToken, {
     businessName: details.businessName.trim(),
@@ -275,6 +300,8 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
         try { await persist(null); } catch {
           setRestoreError('Could not clear the expired saved session. Sign in again.');
         }
+      } else if (needsEmailVerification(error)) {
+        setRestoreError('Confirm your email to continue. Sign in and enter the code we send you.');
       } else {
         // Temporary connectivity errors must not erase a valid remembered session.
         setRestoreError('Could not restore your session. Connect to the internet and retry, or sign in again.');
@@ -297,7 +324,13 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     const login = await http<LoginResponse>('auth/login', undefined, {
       email: email.trim().toLowerCase(), password, rememberMe: true,
     });
-    const permitted = await getPermittedScopes(login.accessToken);
+    let permitted: KassaScope[];
+    try { permitted = await getPermittedScopes(login.accessToken); }
+    catch (error) {
+      // The sign-in screen shows the code entry, then signs in again.
+      if (needsEmailVerification(error)) throw new EmailVerificationRequired(login.accessToken);
+      throw error;
+    }
     if (!permitted.length) throw new Error('No active branch with sales access is assigned to this account.');
     if (generation.current !== attempt) throw new Error('Sign-in was interrupted. Try again.');
     const selected = chooseScope(permitted, null);
@@ -375,11 +408,19 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     try {
       return await http<T>(path, accessToken, body, method);
     } catch (error) {
+      if (needsEmailVerification(error)) {
+        // Verification was switched on while this account was signed in. The
+        // code is entered on the sign-in screen, so return there.
+        await signOut();
+        setRestoreError('Confirm your email to continue. Sign in and enter the code we send you.');
+        router.replace('/login');
+        throw new Error('Confirm your email to continue.');
+      }
       if (!refreshToken || !(error instanceof HttpError) || error.status !== 401) throw error;
       const renewed = await refreshAccess(refreshToken);
       return http<T>(path, renewed, body, method);
     }
-  }, [accessToken, refreshToken, refreshAccess]);
+  }, [accessToken, refreshToken, refreshAccess, signOut]);
 
   // Keep expense receipts on the same authenticated backend as merchant data.
   // The Expo fetch implementation handles the File as a multipart Blob.

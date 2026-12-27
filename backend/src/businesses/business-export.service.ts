@@ -1,16 +1,18 @@
 import {
-  ForbiddenException, Injectable, PayloadTooLargeException,
+  BadRequestException, ForbiddenException, Injectable, PayloadTooLargeException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireSubscriptionFeature } from '../subscription/subscription-access';
 import { ExportBusinessDto } from './dto/export-business.dto';
 
-// Fail rather than silently download incomplete financial records.
-// An advanced streamed/batched export can replace this limit later.
+// Large sections are sent in batches of this size. Each batch carries a "next"
+// marker; the client keeps asking until it is null, so a download is always
+// complete and no single response grows without limit.
 const MAX_ROWS_PER_SECTION = 5000;
+const BATCHED_SECTIONS = ['transactions', 'productsInventory', 'customers'];
 
 type CsvCell = string | number | boolean | null;
-type Dataset = { key: string; title: string; columns: string[]; rows: CsvCell[][] };
+type Dataset = { key: string; title: string; columns: string[]; rows: CsvCell[][]; next?: string | null };
 
 const iso = (value: Date | null | undefined) => value?.toISOString() ?? '';
 const str = (value: unknown) => value == null ? '' : String(value);
@@ -45,13 +47,20 @@ export class BusinessExportService {
       }
     };
 
-    for (const key of new Set(dto.sections)) {
+    const sections = [...new Set(dto.sections)];
+    if (dto.after && (sections.length !== 1 || !BATCHED_SECTIONS.includes(sections[0]))) {
+      throw new BadRequestException('Continue one large section at a time.');
+    }
+    const stale = () => new BadRequestException('Export position is no longer valid. Start the export again.');
+
+    for (const key of sections) {
       if (key === 'transactions') {
-        const sales = await this.prisma.sale.findMany({
+        if (dto.after && !(await this.prisma.sale.findFirst({ where: { id: dto.after, businessId }, select: { id: true } }))) throw stale();
+        const found = await this.prisma.sale.findMany({
           where: { businessId, ...recent },
-          orderBy: { createdAt: 'desc' }, take: MAX_ROWS_PER_SECTION + 1,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...(dto.after ? { cursor: { id: dto.after }, skip: 1 } : {}), take: MAX_ROWS_PER_SECTION + 1,
           select: {
-            reference: true, status: true, total: true, subtotal: true, discount: true,
+            id: true, reference: true, status: true, total: true, subtotal: true, discount: true,
             currency: true, createdAt: true,
             branch: { select: { name: true } },
             cashier: { select: { fullName: true } },
@@ -62,9 +71,10 @@ export class BusinessExportService {
             } },
           },
         });
-        ensure(sales.length, 'Transactions');
+        const sales = found.slice(0, MAX_ROWS_PER_SECTION);
         datasets.push({
           key, title: 'Transactions',
+          next: found.length > MAX_ROWS_PER_SECTION ? sales[sales.length - 1].id : null,
           columns: ['Sale reference', 'Created at (UTC)', 'Branch', 'Customer', 'Cashier',
             'Sale status', 'Subtotal (NGN)', 'Discount (NGN)', 'Total (NGN)', 'Currency',
             'Payment reference', 'Payment channel', 'Payment status', 'Provider',
@@ -83,16 +93,17 @@ export class BusinessExportService {
       }
 
       if (key === 'productsInventory') {
-        const products = await this.prisma.product.findMany({
-          where: { businessId }, orderBy: { name: 'asc' }, take: MAX_ROWS_PER_SECTION + 1,
+        if (dto.after && !(await this.prisma.product.findFirst({ where: { id: dto.after, businessId }, select: { id: true } }))) throw stale();
+        const foundProducts = await this.prisma.product.findMany({
+          where: { businessId }, orderBy: [{ name: 'asc' }, { id: 'asc' }], ...(dto.after ? { cursor: { id: dto.after }, skip: 1 } : {}), take: MAX_ROWS_PER_SECTION + 1,
           select: {
-            name: true, sku: true, barcode: true, brand: true, unit: true,
+            id: true, name: true, sku: true, barcode: true, brand: true, unit: true,
             sellingPrice: true, costPrice: true, lowStockThreshold: true,
             category: { select: { name: true } },
             stock: { select: { quantity: true, branch: { select: { name: true } } } },
           },
         });
-        ensure(products.length, 'Products & Inventory');
+        const products = foundProducts.slice(0, MAX_ROWS_PER_SECTION);
         const rows = products.flatMap((product) =>
           (product.stock.length ? product.stock : [{ quantity: 0, branch: { name: 'No branch stock' } }])
             .map((entry) => [
@@ -102,9 +113,9 @@ export class BusinessExportService {
               entry.branch.name, entry.quantity,
             ] as CsvCell[]),
         );
-        ensure(rows.length, 'Product stock rows');
         datasets.push({
           key, title: 'Products & Inventory',
+          next: foundProducts.length > MAX_ROWS_PER_SECTION ? products[products.length - 1].id : null,
           columns: ['SKU', 'Barcode', 'Name', 'Category', 'Brand', 'Unit', 'Selling price (NGN)',
             'Cost price (NGN)', 'Low stock threshold', 'Branch', 'Stock quantity'],
           rows,
@@ -112,17 +123,20 @@ export class BusinessExportService {
       }
 
       if (key === 'customers') {
-        const customers = await this.prisma.customer.findMany({
-          where: { businessId, ...recent }, orderBy: { createdAt: 'desc' },
-          take: MAX_ROWS_PER_SECTION + 1,
+        if (dto.after && !(await this.prisma.customer.findFirst({ where: { id: dto.after, businessId }, select: { id: true } }))) throw stale();
+        const foundCustomers = await this.prisma.customer.findMany({
+          where: { businessId, ...recent }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          ...(dto.after ? { cursor: { id: dto.after }, skip: 1 } : {}), take: MAX_ROWS_PER_SECTION + 1,
           select: {
-            fullName: true, email: true, phone: true, address: true,
+            id: true, fullName: true, email: true, phone: true, address: true,
             notes: true, createdAt: true,
           },
         });
-        ensure(customers.length, 'Customers');
+        const customers = foundCustomers.slice(0, MAX_ROWS_PER_SECTION);
         datasets.push({
-          key, title: 'Customers', columns: ['Name', 'Email', 'Phone', 'Address', 'Notes', 'Created at (UTC)'],
+          key, title: 'Customers',
+          next: foundCustomers.length > MAX_ROWS_PER_SECTION ? customers[customers.length - 1].id : null,
+          columns: ['Name', 'Email', 'Phone', 'Address', 'Notes', 'Created at (UTC)'],
           rows: customers.map((c) => [
             c.fullName, c.email ?? '', c.phone ?? '', c.address ?? '', c.notes ?? '',
             iso(c.createdAt),

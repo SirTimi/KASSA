@@ -29,7 +29,8 @@ export class BusinessesController {
   }
 
   @Post(':businessId/export')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  // A large export arrives as several batches of 5,000 rows, one request each.
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
   @ApiOperation({ summary: 'Owner-only export of real business data, with explicit maximum size' })
   exportBusiness(@Req() req: AuthenticatedRequest,
                  @Param('businessId', ParseUUIDPipe) businessId: string,

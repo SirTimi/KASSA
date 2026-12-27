@@ -69,7 +69,13 @@ function InvitationContent() {
     setSaving(true);
     setError("");
     try {
-      await registerInvited(token, password);
+      const account = await registerInvited(token, password);
+      // The invite link is passed on by hand, so the new account still has to
+      // confirm its email with a code when verification is switched on.
+      if (account?.emailVerificationRequired === true) {
+        window.location.replace("/verify-email?send=1");
+        return;
+      }
       // A sales-only or inventory-only employee should land on an allowed screen.
       router.replace(firstPermittedPath(await loadAccess()));
     } catch (cause) {

@@ -582,3 +582,156 @@ test('an owner cannot delete their account while staff or open invitations remai
   assert.equal(closed.closed, true);
   await get('/auth/me', c.accessToken, 401);
 });
+
+// ---- Email proof for invited staff; numbers beyond the latest 100 sales ----
+test('invited staff must confirm their email once verification is switched on', async () => {
+  const owner = await ownerAToken();
+  const role = await prisma.businessRole.create({ data: { businessId: businessA.id, name: 'Invite role ' + suffix, permissions: ['Manage sales'] } });
+  const invite = email => post('/staff-branches/invitations', owner, { businessId: businessA.id, roleId: role.id, branchId: branchA.id, email, fullName: 'Invited Person' });
+  const first = await invite('invited-off-' + suffix + '@example.com');
+  const second = await invite('invited-on-' + suffix + '@example.com');
+
+  // Verification off (today's production setting): nothing changes for the invitee.
+  const relaxed = await post('/staff-branches/invitations/register', null, { token: first.token, password });
+  assert.equal(relaxed.emailVerificationRequired, false);
+  assert.equal((await get('/businesses/mine', relaxed.accessToken))[0].id, businessA.id);
+  // ...but the account is recorded as unproven, so switching verification on later covers it.
+  assert.equal((await prisma.user.findUnique({ where: { id: relaxed.user.id } })).emailVerificationRequired, true);
+
+  const smtp = require('../src/auth/smtp-email');
+  const original = smtp.sendSmtpEmail;
+  const keys = ['KASSA_EMAIL_VERIFICATION_ENABLED','SMTP_HOST','SMTP_PORT','SMTP_USER','SMTP_PASSWORD','SMTP_FROM'];
+  const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, { KASSA_EMAIL_VERIFICATION_ENABLED: 'true', SMTP_HOST: 'mail.example.com', SMTP_PORT: '465', SMTP_USER: 'no-reply@example.com', SMTP_PASSWORD: 'fixture-only', SMTP_FROM: 'no-reply@example.com' });
+    let delivered, recipient;
+    smtp.sendSmtpEmail = async (_config, to, _subject, text) => { recipient = to; delivered = text.match(/is: (\d{6})/)[1]; };
+    const strict = await post('/staff-branches/invitations/register', null, { token: second.token, password });
+    assert.equal(strict.emailVerificationRequired, true);
+    // Holding the invite link is not enough: no business data until the code sent to that inbox is entered.
+    const blocked = await get('/businesses/mine', strict.accessToken, 403);
+    assert.equal(blocked.code, 'EMAIL_VERIFICATION_REQUIRED');
+    await get('/sales/catalog' + qs(scopeA()), strict.accessToken, 403);
+    await post('/auth/send-email-code', strict.accessToken, {}, 200);
+    assert.equal(recipient, 'invited-on-' + suffix + '@example.com');
+    await post('/auth/verify-email', strict.accessToken, { code: delivered === '000000' ? '000001' : '000000' }, 400);
+    await get('/businesses/mine', strict.accessToken, 403);
+    await post('/auth/verify-email', strict.accessToken, { code: delivered }, 200);
+    assert.equal((await get('/businesses/mine', strict.accessToken))[0].id, businessA.id);
+  } finally {
+    smtp.sendSmtpEmail = original;
+    for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
+  }
+});
+
+test('sales are paged, searched, totalled and exported in the database, beyond the latest 100', async () => {
+  const { hash } = require('bcryptjs');
+  const ownerD = await prisma.user.create({ data: { email: 'owner-d-' + suffix + '@example.com', fullName: 'Owner D', passwordHash: await hash(password, 4) } });
+  const token = tokenFor(ownerD.id);
+  const businessD = await post('/businesses/onboarding', token, { businessName: 'Test D ' + suffix, branches: [{ name: 'Main' }, { name: 'Second' }] });
+  const main = businessD.branches.find(x => x.name === 'Main'), secondBranch = businessD.branches.find(x => x.name === 'Second');
+  const scope = { businessId: businessD.id, branchId: main.id };
+  const cashier = await prisma.user.create({ data: { email: 'zainab-' + suffix + '@example.com', fullName: 'Zainab Till', passwordHash: 'x' } });
+  const till = await prisma.businessRole.create({ data: { businessId: businessD.id, name: 'Till only', permissions: ['Manage sales'] } });
+  await prisma.businessMembership.create({ data: { businessId: businessD.id, userId: cashier.id, roleId: till.id, branchId: main.id } });
+
+  const now = Date.now(), dayStart = Date.parse(new Date(now + 3600000).toISOString().slice(0, 10) + 'T00:00:00Z') - 3600000;
+  const BULK = 5200;
+  const sales = [], payments = [];
+  const add = (extra, payment) => {
+    const id = randomUUID();
+    sales.push({ id, reference: 'T-' + id, businessId: businessD.id, branchId: main.id, cashierId: ownerD.id, status: 'PAID',
+      subtotal: '100.00', discount: '0.00', total: '100.00', createdAt: new Date(Math.max(dayStart, now - (sales.length % 30) * 1000)), ...extra });
+    if (payment !== null) payments.push({ reference: 'TP-' + id, businessId: businessD.id, saleId: id, channel: 'CASH', status: 'SUCCEEDED', amount: extra?.total ?? '100.00', confirmedAt: new Date(), ...payment });
+    return id;
+  };
+  for (let i = 0; i < BULK; i++) add({}, {});
+  const posId = add({ total: '250.00', subtotal: '250.00', customerNameSnapshot: 'Ngozi Bello', cashierId: cashier.id }, { channel: 'POS' });
+  for (let i = 0; i < 3; i++) add({ status: 'PENDING_PAYMENT' }, { status: 'PENDING', confirmedAt: null });
+  add({ status: 'PENDING_PAYMENT' }, { status: 'FAILED', confirmedAt: null, channel: 'CARD' });
+  add({ status: 'CANCELLED' }, { status: 'CANCELLED', confirmedAt: null });
+  add({ total: '999.00', subtotal: '999.00' }, { provider: 'PAYSTACK_TEST', channel: 'CARD' });
+  const yesterdayId = add({ createdAt: new Date(dayStart - 3600000), total: '70.00', subtotal: '70.00' }, {});
+  add({ branchId: secondBranch.id, total: '5000.00', subtotal: '5000.00' }, {});
+  await prisma.sale.createMany({ data: sales });
+  await prisma.payment.createMany({ data: payments });
+  const inMain = sales.length - 1, realPaidToday = BULK + 1, receivedToday = BULK * 100 + 250;
+
+  // The old list is still the latest 100; anything summed from it is wrong past that.
+  assert.equal((await get('/sales' + qs(scope), token)).length, 100);
+
+  // Today: every paid sale in the branch, test payments and other branches excluded.
+  const today = await get('/sales/today' + qs(scope), token);
+  assert.equal(today.today.paidSales, realPaidToday);
+  assert.equal(Number(today.today.amountReceived), receivedToday);
+  await get('/sales/today' + qs(scope), tokenFor(cashier.id), 403);
+  await get('/sales/today' + qs(scope), b.accessToken, 403);
+
+  // Paging: totals cover every match, pages do not overlap, the last page holds the remainder.
+  const page = (params, who = token, status = 200) => get('/sales/page' + qs({ ...scope, ...params }), who, status);
+  const firstPage = await page({ pageSize: 100 });
+  assert.equal(firstPage.total, inMain);
+  assert.equal(firstPage.pages, Math.ceil(inMain / 100));
+  assert.equal(firstPage.items.length, 100);
+  assert.equal(firstPage.summary.successful, realPaidToday + 1);
+  assert.equal(Number(firstPage.summary.received), receivedToday + 70);
+  assert.equal(firstPage.summary.pending, 3);
+  assert.equal(firstPage.summary.failed, 1);
+  const secondPage = await page({ pageSize: 100, page: 2 });
+  assert.equal(new Set([...firstPage.items, ...secondPage.items].map(row => row.id)).size, 200);
+  const lastPage = await page({ pageSize: 100, page: firstPage.pages });
+  assert.equal(lastPage.items.length, inMain - (firstPage.pages - 1) * 100);
+  assert.equal((await page({ pageSize: 100, page: firstPage.pages + 1 })).items.length, 0);
+
+  // Search and filters run over all sales, not the page in view.
+  const byReference = await page({ q: ('T-' + posId).slice(0, 20).toLowerCase() });
+  assert.deepEqual(byReference.items.map(row => row.id), [posId]);
+  assert.equal((await page({ q: 'ngozi' })).total, 1);
+  assert.equal((await page({ q: 'zainab' })).total, 1);
+  assert.equal((await page({ q: 'no such customer' })).total, 0);
+  assert.equal((await page({ status: 'PENDING' })).total, 3);
+  assert.equal((await page({ status: 'FAILED' })).total, 1);
+  assert.equal((await page({ status: 'CANCELLED' })).total, 1);
+  assert.equal((await page({ status: 'SUCCESS' })).total, BULK + 3);
+  assert.equal((await page({ channel: 'POS' })).total, 1);
+  assert.equal((await page({ channel: 'CARD' })).total, 2);
+  const yesterday = new Date(dayStart).toISOString().slice(0, 10);
+  const dated = await page({ from: yesterday, to: yesterday });
+  assert.deepEqual(dated.items.map(row => row.id), [yesterdayId]);
+  assert.equal(Number(dated.summary.received), 70);
+  const todayOnly = new Date(now + 3600000).toISOString().slice(0, 10);
+  assert.equal((await page({ from: todayOnly, to: todayOnly })).total, inMain - 1);
+  for (const bad of [{ pageSize: 5 }, { pageSize: 101 }, { page: 0 }, { status: 'PAID' }, { channel: 'BITCOIN' }, { from: '2026-13-40' }, { from: todayOnly, to: yesterday }]) await page(bad, token, 400);
+  await page({}, tokenFor(cashier.id), 403);
+  await page({}, b.accessToken, 403);
+  await page({ branchId: branchB.id }, token, 404);
+
+  // Export: batches of 2,000 until "next" is null; every matching sale exactly once.
+  const exported = [];
+  let after, batches = 0;
+  do {
+    const batch = await get('/sales/export' + qs({ ...scope, ...(after ? { after } : {}) }), token);
+    assert.ok(batch.items.length <= 2000);
+    exported.push(...batch.items.map(row => row.id));
+    after = batch.next; batches++;
+  } while (after && batches < 10);
+  assert.equal(batches, Math.ceil(inMain / 2000));
+  assert.equal(exported.length, inMain);
+  assert.equal(new Set(exported).size, inMain);
+  assert.equal((await get('/sales/export' + qs({ ...scope, status: 'PENDING' }), token)).items.length, 3);
+  await get('/sales/export' + qs({ ...scope, after: saleB.id }), token, 400);
+  await get('/sales/export' + qs(scope), tokenFor(cashier.id), 403);
+
+  // Business data export: more than 5,000 transactions no longer fails; it continues in batches.
+  const firstBatch = await post('/businesses/' + businessD.id + '/export', token, { sections: ['transactions', 'branches'], dateRange: 'ALL' });
+  const transactions = firstBatch.datasets.find(set => set.key === 'transactions');
+  assert.equal(transactions.rows.length, 5000);
+  assert.equal(typeof transactions.next, 'string');
+  const rest = await post('/businesses/' + businessD.id + '/export', token, { sections: ['transactions'], dateRange: 'ALL', after: transactions.next });
+  const remainder = rest.datasets[0];
+  assert.equal(remainder.next, null);
+  assert.equal(transactions.rows.length + remainder.rows.length, sales.length);
+  assert.equal(new Set([...transactions.rows, ...remainder.rows].map(row => row[0])).size, sales.length);
+  await post('/businesses/' + businessD.id + '/export', token, { sections: ['transactions', 'branches'], after: transactions.next }, 400);
+  await post('/businesses/' + businessD.id + '/export', token, { sections: ['transactions'], after: saleB.id }, 400);
+}, { timeout: 120000 });

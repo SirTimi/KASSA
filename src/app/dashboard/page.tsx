@@ -15,7 +15,7 @@ import {
 
 import KassaSidebar from "@/components/KassaSidebar";
 import { getInventoryContext, formatNaira } from "@/lib/inventory-client";
-import { listSales, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
+import { getBranchToday, listSales, saleStatusLabel, type BranchToday, type SavedSale } from "@/lib/sales-client";
 import { hasBusinessAccess, selectedBusiness, type BusinessAccess } from "@/lib/kassa-permissions";
 import { profitAccessError } from "@/lib/profit-access";
 
@@ -55,6 +55,8 @@ export default function DashboardPage() {
   const [greetingName, setGreetingName] = useState("there");
   const [sales, setSales] = useState<SavedSale[]>([]);
   const [salesError, setSalesError] = useState("");
+  // Today's branch totals come from the server; the list below is only the latest sales.
+  const [branchToday, setBranchToday] = useState<BranchToday["today"] | null>(null);
   const [canViewSales, setCanViewSales] = useState<boolean | null>(null);
   const [canManageSales, setCanManageSales] = useState(false);
   const [myActivity, setMyActivity] = useState<{
@@ -136,13 +138,15 @@ export default function DashboardPage() {
       const sequence = ++requestNumber;
       try {
         const context = await getInventoryContext();
-        const data = await listSales(context);
+        const [data, totals] = await Promise.all([listSales(context), getBranchToday(context)]);
         if (!live || sequence !== requestNumber) return;
         setSales(data);
+        setBranchToday(totals.today);
         setSalesError("");
       } catch (cause) {
         if (!live || sequence !== requestNumber) return;
         setSales([]);
+        setBranchToday(null);
         setSalesError(cause instanceof Error ? cause.message : "Unable to load recent sales.");
       }
     }
@@ -208,12 +212,6 @@ export default function DashboardPage() {
     return () => { live = false; window.removeEventListener("branchChanged", loadProfit); };
   }, [canViewProfit]);
 
-  const today = new Date().toDateString();
-  const salesToday = sales
-    .filter((sale) => sale.status === "PAID" &&
-      !sale.payments.some((payment) => payment.provider === "PAYSTACK_TEST") &&
-      new Date(sale.createdAt).toDateString() === today)
-    .reduce((sum, sale) => sum + Number(sale.total), 0);
   const transactions = sales.slice(0, 6).map((sale) => ({
     id: sale.id,
     customer: sale.customer,
@@ -342,7 +340,7 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
             <StatCard
               title="Total sales today"
-              value={canViewSales ? formatNaira(salesToday)
+              value={canViewSales ? (branchToday ? formatNaira(branchToday.amountReceived) : "—")
                 : canManageSales && canViewSales === false && myActivity ? formatNaira(myActivity.today.amountReceived) : "—"}
               subtitle={canViewSales ? "Confirmed paid sales today" : "My confirmed sales today"}
               subtitleClass="text-[#4D7C27]"
@@ -350,9 +348,9 @@ export default function DashboardPage() {
 
             <StatCard
               title="Recent transactions"
-              value={canViewSales ? String(sales.length)
+              value={canViewSales ? (branchToday ? branchToday.paidSales.toLocaleString("en-NG") : "—")
                 : canManageSales && canViewSales === false && myActivity ? String(myActivity.today.paidSales) : "—"}
-              subtitle={canViewSales ? "Latest 100 branch sales" : "My paid sales today"}
+              subtitle={canViewSales ? "Paid sales today" : "My paid sales today"}
               subtitleClass="text-[#4D7C27]"
             />
 

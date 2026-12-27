@@ -149,7 +149,7 @@ export function acceptInvitation(token: string) {
   return kassaPost("/api/staff-branches/invitations/accept", { token });
 }
 export function registerInvited(token: string, password: string) {
-  return kassaPost("/api/auth/register-invite", { token, password });
+  return kassaPost<{ emailVerificationRequired?: boolean }>("/api/auth/register-invite", { token, password });
 }
 
 export async function staffPatch(path: string, body: Record<string, unknown>) {

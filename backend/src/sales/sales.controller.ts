@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
-import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesExportQueryDto, SalesListQueryDto, SalesPageQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 import { SalesService } from './sales.service';
 import { SaleDisputeDto } from './dto/sale-dispute.dto';
 
@@ -22,6 +22,21 @@ export class SalesController {
   @Get() @ApiOperation({ summary: 'List latest 100 sales for authorised business branch' })
   list(@Req() request: AuthenticatedRequest, @Query() query: SalesListQueryDto) {
     return this.sales.list(request.userId, query);
+  }
+  @Get('page')
+  @ApiOperation({ summary: 'One page of branch sales with search, filters and totals over every match' })
+  page(@Req() request: AuthenticatedRequest, @Query() query: SalesPageQueryDto) {
+    return this.sales.page(request.userId, query);
+  }
+  @Get('export')
+  @ApiOperation({ summary: 'Filtered branch sales in batches of 2,000 for a complete download' })
+  exportBatch(@Req() request: AuthenticatedRequest, @Query() query: SalesExportQueryDto) {
+    return this.sales.exportBatch(request.userId, query);
+  }
+  @Get('today')
+  @ApiOperation({ summary: 'Branch-wide paid sales and amount received today (Africa/Lagos)' })
+  today(@Req() request: AuthenticatedRequest, @Query() query: SalesListQueryDto) {
+    return this.sales.branchToday(request.userId, query);
   }
   @Get('dashboard')
   @ApiOperation({ summary: 'Cashier sales today, received revenue and recent transactions' })

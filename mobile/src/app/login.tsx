@@ -14,7 +14,8 @@ import {
     Platform,
 } from "react-native";
 import {SymbolView} from "expo-symbols";
-import { supportsRememberedLogin, useKassaSession } from '@/components/kassa-demo/api';
+import { EmailVerificationRequired, supportsRememberedLogin, useKassaSession } from '@/components/kassa-demo/api';
+import { EmailCodeModal } from '@/components/kassa-demo/email-code';
 import { openLegalPage } from '@/components/kassa-demo/legal';
 
 export default function LoginScreen() {
@@ -24,6 +25,8 @@ export default function LoginScreen() {
     const [submitting, setSubmitting] = useState(false);
     const [rememberMe, setRememberMe] = useState(supportsRememberedLogin);
     const session = useKassaSession();
+    // Set when the server stops a sign-in until the email is confirmed.
+    const [verification, setVerification] = useState<string | null>(null);
     const choices = session.scope ? [] : session.scopes;
     const signIn = async () => {
       if (submitting) return;
@@ -33,11 +36,15 @@ export default function LoginScreen() {
         setPassword('');
         if (options.length === 1) router.replace('/cashier');
       } catch (error) {
-        Alert.alert('Unable to sign in', error instanceof Error ? error.message : 'Try again.');
+        if (error instanceof EmailVerificationRequired) setVerification(error.accessToken);
+        else Alert.alert('Unable to sign in', error instanceof Error ? error.message : 'Try again.');
       } finally { setSubmitting(false); }
     };
   return (
  <KassaBackground>
+   <EmailCodeModal accessToken={verification} email={email.trim().toLowerCase()}
+     onClose={() => setVerification(null)}
+     onVerified={() => { setVerification(null); void signIn(); }}/>
    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
    <ScrollView
   style={styles.container}
