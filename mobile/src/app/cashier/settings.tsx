@@ -204,11 +204,12 @@ function SettingsContent() {
   const [billingError, setBillingError] = useState('');
   const [billingMessage, setBillingMessage] = useState('');
 
+  const request = session.request;
   const loadProfile = useCallback(async (alive: () => boolean = () => true) => {
     if (!businessId || !branchId || !canManageBusiness) return;
     if (alive()) { setLoading(true); setError(''); }
     try {
-      const result = await session.request<BusinessSettings>('businesses/' + encodeURIComponent(businessId) +
+      const result = await request<BusinessSettings>('businesses/' + encodeURIComponent(businessId) +
         '/settings?branchId=' + encodeURIComponent(branchId));
       if (alive()) {
         setProfile(result);
@@ -217,7 +218,7 @@ function SettingsContent() {
       }
     } catch (cause) { if (alive()) setError(cause instanceof Error ? cause.message : 'Cannot load business settings.'); }
     finally { if (alive()) setLoading(false); }
-  }, [businessId, branchId, canManageBusiness, session]);
+  }, [businessId, branchId, canManageBusiness, request, setForm]);
 
   const loadBanks = useCallback(async (alive: () => boolean = () => true) => {
     if (!businessId || session.scope?.myRole !== 'Owner') return;

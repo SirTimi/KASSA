@@ -21,9 +21,12 @@ export default function ResetPasswordPage() {
   const inFlight = useRef(false);
 
   useEffect(() => {
-    const value = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
-    setToken(value);
-    setReady(true);
+    // The token is in the URL fragment, which only the browser can read.
+    const timer = setTimeout(() => {
+      setToken(new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "");
+      setReady(true);
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
   const valid = /^[A-Za-z0-9_-]{43}$/.test(token);
 

@@ -1,4 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { usePagedSales, useSettledText } from '@/components/kassa-demo/paged-sales';
+import { lagosDay, salesPeriods, salesStatuses, type SalesPeriod, type SalesStatus } from '@/components/kassa-demo/sales-query';
 import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Print from 'expo-print';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -13,10 +15,14 @@ import {
   RecordRow, InlineNotice, money,
 } from '@/components/kassa-demo/business-ui';
 
-type Period = 'Today' | 'Last 7 days' | 'All recent';
-type Status = 'All statuses' | 'Successful' | 'Pending' | 'Failed';
-const periods: Period[] = ['Today', 'Last 7 days', 'All recent'];
-const statuses: Status[] = ['All statuses', 'Successful', 'Pending', 'Failed'];
+type Period = SalesPeriod;
+type Status = SalesStatus;
+const periods = salesPeriods;
+const statuses = salesStatuses;
+type ReportedSale = {
+  id: string; reason: string; description: string; reportedAt: string; reportedBy: string;
+  sale: { id: string; reference: string; total: string; status: string; createdAt: string };
+};
 const channels = ['All payments', 'Cash', 'Transfer', 'POS', 'Card', 'USSD', 'Wallet'];
 
 function isTest(sale: CheckoutSale): boolean {
@@ -42,19 +48,13 @@ function transactionLabel(sale: CheckoutSale): string {
   return channel === 'Transfer' ? 'Bank transfer'
     : channel === 'Unknown' ? 'Customer details unavailable' : channel;
 }
-function lagosDay(input: string | number | Date): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date(input));
-  const value = (name: string) => parts.find(part => part.type === name)?.value ?? '00';
-  return value('year') + '-' + value('month') + '-' + value('day');
-}
+// Used for the sales still waiting on this phone; saved sales are filtered by the server.
 function matchesDate(date: string, period: Period): boolean {
-  if (period === 'All recent') return true;
+  if (period === 'All time') return true;
   const time = Date.parse(date);
   if (!Number.isFinite(time)) return false;
   if (period === 'Today') return lagosDay(date) === lagosDay(new Date());
-  return time >= Date.now() - 7 * 86400000;
+  return lagosDay(date) >= lagosDay(Date.now() - 6 * 86400000);
 }
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, char =>
@@ -66,41 +66,42 @@ export default function Transactions() {
   const router = useRouter();
   const { disconnected } = useKassaConnectivity();
   const { scope, user } = session;
-  const [sales, setSales] = useState<CheckoutSale[]>([]);
   const [local, setLocal] = useState<OfflineCashRecord[]>([]);
+  const [reported, setReported] = useState<ReportedSale[]>([]);
+  const [showReported, setShowReported] = useState(false);
   const [period, setPeriod] = useState<Period>('Today');
   const [status, setStatus] = useState<Status>('All statuses');
   const [channel, setChannel] = useState('All payments');
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [queueError, setQueueError] = useState('');
+  // Search, filters and totals are worked out by the server over every sale in
+  // the branch; older sales are added a page at a time.
+  const settledSearch = useSettledText(search);
+  const paged = usePagedSales(session.request, scope, { period, status, channel, search: settledSearch });
+  const { load: loadSales, clear: clearSales, loading } = paged;
+  const error = queueError || paged.error;
+  const request = session.request;
 
   const refresh = useCallback(async (alive: () => boolean = () => true) => {
     if (!scope || !user) return;
-    if (alive()) { setLoading(true); setError(''); }
+    if (alive()) setQueueError('');
     try {
       const saved = await getOfflineSales({ userId: user.id, businessId: scope.businessId, branchId: scope.branchId });
       if (alive()) setLocal(saved.filter(item => stillOnDevice(item.status)));
     } catch {
-      if (alive()) setError('Cannot read the offline queue on this device.');
+      if (alive()) setQueueError('Cannot read the offline queue on this device.');
     }
     if (disconnected) {
-      if (alive()) { setSales([]); setLoading(false); }
+      if (alive()) { clearSales(); setReported([]); }
       return;
     }
-    try {
-      const query = 'businessId=' + encodeURIComponent(scope.businessId) +
-        '&branchId=' + encodeURIComponent(scope.branchId);
-      const result = await session.request<CheckoutSale[]>('sales?' + query);
-      if (!Array.isArray(result)) throw new Error('Unexpected transactions response.');
-      if (alive()) setSales(result);
-    } catch (cause) {
-      if (alive()) {
-        setSales([]);
-        setError(cause instanceof Error ? cause.message : 'Unable to load transactions.');
-      }
-    } finally { if (alive()) setLoading(false); }
-  }, [scope, user, disconnected, session]);
+    // Problems staff reported to Kassa support, so the business sees them too.
+    request<ReportedSale[]>('sales/disputes?businessId=' + encodeURIComponent(scope.businessId) +
+      '&branchId=' + encodeURIComponent(scope.branchId))
+      .then(items => { if (alive()) setReported(Array.isArray(items) ? items : []); })
+      .catch(() => { if (alive()) setReported([]); });
+    await loadSales(alive);
+  }, [scope, user, disconnected, request, loadSales, clearSales]);
 
   useFocusEffect(useCallback(() => {
     let alive = true;
@@ -108,23 +109,14 @@ export default function Transactions() {
     return () => { alive = false; };
   }, [refresh]));
 
-  const scoped = useMemo(() => sales.filter(sale => matchesDate(sale.createdAt, period) && !isTest(sale)), [sales, period]);
-  const visible = useMemo(() => scoped.filter(sale => {
-    const text = transactionLabel(sale) + ' ' + sale.reference + ' ' + (sale.cashier ?? '') +
-      ' ' + sale.items.map(item => item.name).join(' ');
-    return (status === 'All statuses' || state(sale) === status) &&
-      (channel === 'All payments' || method(sale) === channel) &&
-      text.toLowerCase().includes(search.trim().toLowerCase());
-  }), [scoped, status, channel, search]);
+  const visible = useMemo(() => paged.sales.filter(sale => !isTest(sale)), [paged.sales]);
   const localVisible = local.filter(item => matchesDate(item.recordedAt, period) &&
     (!search.trim() || [item.customerName ?? '', item.id, ...item.items.map(row => row.name)]
       .some(value => value.toLowerCase().includes(search.trim().toLowerCase()))) &&
     (status === 'All statuses' || status === 'Pending') &&
     (channel === 'All payments' || ({ CASH: 'Cash', BANK_TRANSFER: 'Transfer', POS: 'POS', CARD: 'Card' } as Record<string,string>)[item.channel] === channel));
-  const paid = scoped.filter(sale => state(sale) === 'Successful');
-  const failed = scoped.filter(sale => state(sale) === 'Failed').length;
+  const failed = paged.summary?.failed ?? 0;
   const branchCount = session.scopes.filter(item => item.businessId === scope?.businessId).length;
-  const amount = paid.reduce((sum, sale) => sum + Number(sale.total), 0);
   const exportRecent = async () => {
     // Include only transactions matching the current filters, with offline entries
     // explicitly marked as unconfirmed/queued rather than completed payments.
@@ -151,7 +143,7 @@ export default function Transactions() {
       '<h1>Kassa — Transactions</h1>' +
       '<p>Branch: ' + escapeHtml(scope?.branchName ?? '') + '</p>' +
       '<p>Filters: ' + escapeHtml([period, status, channel, search ? 'Search: ' + search : ''].filter(Boolean).join(' · ')) + '</p>' +
-      '<p>Exported from the transaction records currently loaded on this device. ' +
+      '<p>Exported from the ' + visible.length + ' of ' + paged.total + ' matching transactions loaded on this device. ' +
       'Queued or review-required offline sales are not confirmed online payments.</p>' +
       '<table><thead><tr>' + headings.map(item => '<th>' + escapeHtml(item) + '</th>').join('') +
       '</tr></thead><tbody>' + rows.map(row =>
@@ -187,8 +179,8 @@ export default function Transactions() {
         disabled={loading || (!visible.length && !localVisible.length)}/>
     </View>
     <MetricGrid items={[
-      { label: 'Total received', value: money(amount), note: 'Recent confirmed sales' },
-      { label: 'Successful', value: String(paid.length), note: 'Confirmed paid sales' },
+      { label: 'Total received', value: money(paged.summary?.received ?? 0), note: 'Confirmed sales matching these filters' },
+      { label: 'Successful', value: String(paged.summary?.successful ?? 0), note: 'Confirmed paid sales' },
       { label: 'Failed payments', value: String(failed), note: 'Needs attention', alert: failed > 0 },
       { label: 'Branches active', value: String(branchCount), note: 'Your accessible branches' },
     ]}/>
@@ -201,7 +193,15 @@ export default function Transactions() {
         amount={money(item.total)} status={item.status === 'REVIEW' ? 'Needs review' : 'Queued'}
         tone="orange" onPress={() => router.push({ pathname: '/cashier/offline-receipt', params: { id: item.id } })}/>)}
     </>}
-    <ListHeading title="Recent transactions" action="New sale"
+    {reported.length > 0 && <>
+      <ListHeading title={reported.length + (reported.length === 1 ? ' sale' : ' sales') + ' reported to support'}
+        action={showReported ? 'Hide' : 'Show'} onPress={() => setShowReported(value => !value)}/>
+      {showReported && reported.map(item => <RecordRow key={item.id} title={item.reason}
+        subtitle={'Reported by ' + item.reportedBy + ' · ' + new Date(item.reportedAt).toLocaleString('en-NG')}
+        detail={item.description} amount={money(item.sale.total)} tone="orange" status="Reported"
+        onPress={() => router.push({ pathname: '/cashier/transaction-detail', params: { saleId: item.sale.id } })}/>)}
+    </>}
+    <ListHeading title="Transactions" action="New sale"
       onPress={() => router.push('/cashier/new-sale')}/>
     {loading && <Text style={s.info}>Loading transactions…</Text>}
     {!!error && <InlineNotice text={error} warning/>}
@@ -217,6 +217,9 @@ export default function Transactions() {
         tone={current === 'Successful' ? 'green' : current === 'Failed' ? 'red' : 'orange'}
         onPress={() => router.push({ pathname: '/cashier/transaction-detail', params: { saleId: sale.id } })}/>;
     })}
+    {visible.length > 0 && <Text style={s.count}>Showing {visible.length} of {paged.total}</Text>}
+    {paged.hasMore && <SmallAction secondary disabled={paged.loadingMore}
+      label={paged.loadingMore ? 'Loading…' : 'Load older transactions'} onPress={paged.loadMore}/>}
     <Text style={s.footer}>Tap a row for transaction details and receipt options.</Text>
   </KScreen>;
 }
@@ -227,5 +230,6 @@ const s = StyleSheet.create({
   searchInput: { flex: 1, minWidth: 0, minHeight: 44, borderWidth: 1, borderColor: C.border,
     backgroundColor: C.white, borderRadius: 9, paddingHorizontal: 12, fontSize: 13, color: C.title },
   info: { color: C.muted, fontSize: 14, marginVertical: 16 },
+  count: { color: C.muted, fontSize: 12, textAlign: 'center', marginVertical: 12 },
   footer: { color: C.faint, fontSize: 12, textAlign: 'center', marginTop: 23 },
 });

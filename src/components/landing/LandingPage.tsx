@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight, ArrowUpRight, ChartColumn, Check, ChevronDown, LayoutDashboard,
-  Menu, Package, Receipt, ShoppingCart, Store, Users, Wallet, WifiOff, X,
+  Menu, Package, ShoppingCart, Store, Users, Wallet, WifiOff, X,
 } from "lucide-react";
 import Logo from "@/components/logo";
 import styles from "./landing.module.css";

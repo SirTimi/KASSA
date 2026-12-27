@@ -95,8 +95,10 @@ export default function OnboardingPage() {
   }, []);
 
   useEffect(() => {
-    void checkSession();
-    return () => { checkSequence.current++; };
+    const counter = checkSequence;
+    const timer = setTimeout(() => { void checkSession(); }, 0);
+    // Bumping the counter makes any check still in flight ignore its answer.
+    return () => { clearTimeout(timer); counter.current++; };
   }, [checkSession]);
   const current = steps[step - 1];
   const StepIcon = current.icon;

@@ -118,10 +118,13 @@ export default function OfflineSalesPage() {
 
   useEffect(() => {
     let mounted = true;
-    void refreshDevice().then(() => { if (mounted && navigator.onLine) void syncNow(); }).catch((cause) => {
-      setMessage(cause instanceof Error ? cause.message : "Offline storage is unavailable.");
-      setReady(true);
-    });
+    const firstLoad = setTimeout(() => {
+      void refreshDevice().then(() => { if (mounted && navigator.onLine) void syncNow(); }).catch((cause) => {
+        if (!mounted) return;
+        setMessage(cause instanceof Error ? cause.message : "Offline storage is unavailable.");
+        setReady(true);
+      });
+    }, 0);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", onShellMessage);
       navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(async () => {
@@ -164,6 +167,7 @@ export default function OfflineSalesPage() {
     }, 30_000);
     return () => {
       mounted = false;
+      window.clearTimeout(firstLoad);
       window.clearInterval(interval);
       if ("serviceWorker" in navigator) navigator.serviceWorker.removeEventListener("message", onShellMessage);
       window.removeEventListener("kassa-offline-account-changed", onIdentityChanged);

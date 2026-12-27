@@ -210,8 +210,8 @@ export function KassaDemoProvider({ children }: { children: React.ReactNode }) {
   }, [loadCatalog]);
   useEffect(() => {
     let active = true;
-    void refreshOfflineQueue(() => active);
-    return () => { active = false; };
+    const timer = setTimeout(() => { void refreshOfflineQueue(() => active); }, 0);
+    return () => { active = false; clearTimeout(timer); };
   }, [refreshOfflineQueue]);
 
   // Retry on reconnect, resume and while foregrounded. Never discard rejected records.

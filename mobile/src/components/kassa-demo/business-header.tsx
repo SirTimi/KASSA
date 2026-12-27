@@ -62,8 +62,8 @@ function BusinessHeaderContent({ logo }: { logo: React.ReactNode }) {
   // Recheck the real local queue after an offline cash sale or sync event.
   useEffect(() => {
     let active = true;
-    void refresh(() => active);
-    return () => { active = false; };
+    const timer = setTimeout(() => { void refresh(() => active); }, 0);
+    return () => { active = false; clearTimeout(timer); };
   }, [refresh, offlineQueue?.waiting, syncingOfflineSales]);
 
   const navigate = (route: Href) => {

@@ -51,6 +51,9 @@ export default function Inventory() {
   const [showAll, setShowAll] = useState(false);
   const [newCategory, setNewCategory] = useState('');
   const [categoryForm, setCategoryForm] = useState(false);
+  // The category opened for renaming, switching off or deleting.
+  const [managedCategory, setManagedCategory] = useState<Category | null>(null);
+  const [categoryName, setCategoryName] = useState('');
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [restockOpen, setRestockOpen] = useState(false);
   const [restockQty, setRestockQty] = useState('');
@@ -109,6 +112,34 @@ export default function Inventory() {
       await session.request('inventory/categories', { businessId: scope.businessId, name });
       setNewCategory(''); setCategoryForm(false); await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to add category.'); }
+    finally { setBusy(false); }
+  }
+  async function changeCategory(change: { name?: string; isActive?: boolean }) {
+    if (!scope || !managedCategory || busy) return;
+    if (change.name !== undefined && (!change.name || change.name.length > 120)) {
+      return setError('Enter a category name of up to 120 characters.');
+    }
+    setBusy(true); setError('');
+    try {
+      await session.request('inventory/categories/' + encodeURIComponent(managedCategory.id),
+        { businessId: scope.businessId, ...change }, 'PATCH');
+      setManagedCategory(null); await load(); void store.refreshCatalog();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to update the category.'); }
+    finally { setBusy(false); }
+  }
+  function confirmDeleteCategory() {
+    if (!managedCategory || busy) return;
+    Alert.alert('Delete "' + managedCategory.name + '"?', 'This cannot be undone.',
+      [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void deleteCategory(); } }]);
+  }
+  async function deleteCategory() {
+    if (!scope || !managedCategory || busy) return;
+    setBusy(true); setError('');
+    try {
+      await session.request('inventory/categories/' + encodeURIComponent(managedCategory.id),
+        { businessId: scope.businessId }, 'DELETE');
+      setManagedCategory(null); await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to delete the category.'); }
     finally { setBusy(false); }
   }
   async function restock() {
@@ -192,6 +223,22 @@ export default function Inventory() {
       <KField label="Category name" value={newCategory} onChangeText={setNewCategory} placeholder="Enter category name"/>
       <SmallAction label={busy ? 'Saving…' : 'Save category'} disabled={busy} onPress={() => { void addCategory(); }}/>
     </KCard>}
+    {managedCategory && tab === 'Categories' && <KCard>
+      <Text style={s.section}>Manage category</Text>
+      <KField label="Category name" value={categoryName} onChangeText={setCategoryName} placeholder="Enter category name"/>
+      <View style={s.categoryActions}>
+        <SmallAction label={busy ? 'Saving…' : 'Save name'} disabled={busy || categoryName.trim() === managedCategory.name}
+          onPress={() => { void changeCategory({ name: categoryName.trim() }); }}/>
+        <SmallAction secondary disabled={busy}
+          label={managedCategory.status === 'Active' ? 'Make inactive' : 'Make active'}
+          onPress={() => { void changeCategory({ isActive: managedCategory.status !== 'Active' }); }}/>
+        {managedCategory.products === 0 &&
+          <SmallAction secondary disabled={busy} label="Delete" onPress={confirmDeleteCategory}/>}
+        <SmallAction secondary disabled={busy} label="Close" onPress={() => setManagedCategory(null)}/>
+      </View>
+      {managedCategory.products > 0 &&
+        <Text style={s.categoryHint}>Move its {managedCategory.products} {managedCategory.products === 1 ? 'product' : 'products'} to another category before deleting it.</Text>}
+    </KCard>}
     {restockOpen && tab !== 'Categories' && <KCard>
       <Text style={s.section}>Restock product</Text>
       <Text style={s.muted}>Select any product from your catalogue, regardless of its current stock.</Text>
@@ -239,7 +286,10 @@ export default function Inventory() {
       ? (showAll ? categoryList : categoryList.slice(0, 8)).map(item => <RecordRow key={item.id}
         title={item.name} subtitle={item.products + ' products'}
         detail={item.description || 'Category in your catalogue'}
-        amount={money(item.stockValue)} status={item.status} tone={item.status === 'Active' ? 'green' : 'gray'}/>)
+        amount={money(item.stockValue)} status={item.status} tone={item.status === 'Active' ? 'green' : 'gray'}
+        onPress={scope?.myRole === 'Owner'
+          ? () => { setManagedCategory(item); setCategoryName(item.name); setCategoryForm(false); setError(''); }
+          : undefined}/>)
       : (showAll ? filtered : filtered.slice(0, 12)).map(item => {
         const status = stockState(item);
         return <View key={item.id}>
@@ -263,6 +313,8 @@ export default function Inventory() {
 }
 
 const s = StyleSheet.create({
+  categoryActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  categoryHint: { color: C.muted, fontSize: 12, marginTop: 10 },
   filterRow: { flexDirection: 'row', gap: 7, marginBottom: 14, alignItems: 'center' },
   searchActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 44, borderWidth: 1, borderColor: C.border,

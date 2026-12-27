@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { saleDiscountKobo } from './sale-discount';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
-import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesExportQueryDto, SalesFilterQueryDto, SalesListQueryDto, SalesPageQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesExportQueryDto, SalesFilterQueryDto, SalesListQueryDto, SalesMineQueryDto, SalesPageQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 import { Prisma } from '../generated/prisma/client';
 
 function toKobo(value: string): bigint {
@@ -501,7 +501,7 @@ export class SalesService {
 
   // Only sales created by this cashier, within their authorised branch.
   // Keeps the mobile "My sales" view distinct from the business-wide list.
-  async mine(userId: string, query: SalesListQueryDto) {
+  async mine(userId: string, query: SalesMineQueryDto) {
     await this.checkAccess(userId, query.businessId, query.branchId);
     const sales = await this.prisma.sale.findMany({
       where: {
@@ -510,7 +510,8 @@ export class SalesService {
         cashierId: userId,
       },
       include: this.include,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: ((query.page ?? 1) - 1) * 100,
       take: 100,
     });
     return sales.map((sale) => this.serialize(sale));
