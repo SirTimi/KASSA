@@ -15,6 +15,9 @@ import { requiresEmailVerification, verificationEnabled, sendEmailCode, verifyEm
 const ACCESS_TOKEN_SECONDS = 15 * 60;
 const REMEMBER_DAYS = 30;
 const REMEMBER_SECONDS = REMEMBER_DAYS * 24 * 60 * 60;
+// Without "Remember me" a sign-in still has to outlive the 15-minute access
+// token, or users are logged out mid-shift. It lasts one day at most.
+const SESSION_SECONDS = 24 * 60 * 60;
 
 type PublicUser = {
   id: string;
@@ -36,9 +39,8 @@ export class AuthService {
 
   private async resultFor(user: PublicUser, rememberMe = false, authVersion = 0) {
     const accessToken = await this.jwt.signAsync({ sub: user.id, scope: 'access', ver: authVersion });
-    if (!rememberMe) {
-      return { user, tokenType: 'Bearer', accessToken, expiresInSeconds: ACCESS_TOKEN_SECONDS };
-    }
+    // Every sign-in gets a refresh session. "Remember me" only sets how long it lasts.
+    const refreshSeconds = rememberMe ? REMEMBER_SECONDS : SESSION_SECONDS;
 
     // The browser receives an opaque random token; the database stores only its hash.
     const refreshToken = randomBytes(32).toString('base64url');
@@ -51,7 +53,7 @@ export class AuthService {
         data: {
           userId: user.id,
           tokenHash: digest(refreshToken),
-          expiresAt: new Date(Date.now() + REMEMBER_SECONDS * 1000),
+          expiresAt: new Date(Date.now() + refreshSeconds * 1000),
         },
       });
     });
@@ -61,8 +63,13 @@ export class AuthService {
       accessToken,
       expiresInSeconds: ACCESS_TOKEN_SECONDS,
       refreshToken,
-      refreshExpiresInSeconds: REMEMBER_SECONDS,
+      refreshExpiresInSeconds: refreshSeconds,
     };
+  }
+
+  // Used by staff invitations so a newly invited user is signed in the same way as a login.
+  issueSession(user: { id: string; email: string; fullName: string; phone: string | null }) {
+    return this.resultFor(user);
   }
 
   async register(dto: RegisterDto) {

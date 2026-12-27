@@ -2,10 +2,10 @@ import {
   BadRequestException, ConflictException, ForbiddenException,
   Injectable, NotFoundException, UnauthorizedException,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import { hash } from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuthService } from '../auth/auth.service';
 import { requireBusinessPermission } from '../business-access';
 import { capacityTransaction, requireSubscriptionCapacity } from '../subscription/subscription-access';
 import {
@@ -29,7 +29,7 @@ function failure(error: unknown, message: string): never {
 export class StaffBranchesService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwt: JwtService,
+    private readonly auth: AuthService,
   ) {}
 
   private async owner(userId: string, businessId: string) {
@@ -455,12 +455,7 @@ export class StaffBranchesService {
     } catch (error) {
       failure(error, 'This email is already registered; sign in to accept the invite');
     }
-    return {
-      user,
-      tokenType: 'Bearer',
-      accessToken: await this.jwt.signAsync({ sub: user.id, scope: 'access' }),
-      expiresInSeconds: 900,
-    };
+    return this.auth.issueSession(user);
   }
 
   async updateStaff(userId: string, membershipId: string, dto: UpdateStaffDto) {

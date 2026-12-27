@@ -86,14 +86,19 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         ? { maxAge: typeof expiresInSeconds === "number" ? Math.min(expiresInSeconds, 900) : 900 }
         : {}),
     });
-    if (rememberMe && typeof refreshToken === "string") {
+    if (typeof refreshToken === "string" && refreshToken) {
+      // Every sign-in carries a refresh token so the 15-minute access token can
+      // be renewed. "Remember me" keeps this cookie for 30 days; without it the
+      // cookie ends when the browser closes (and after one day on the server).
       response.cookies.set(REMEMBER_COOKIE, refreshToken, {
         ...settings,
-        maxAge: typeof refreshExpiresInSeconds === "number"
-          ? Math.min(refreshExpiresInSeconds, 30 * 86400) : 30 * 86400,
+        ...(rememberMe
+          ? { maxAge: typeof refreshExpiresInSeconds === "number"
+              ? Math.min(refreshExpiresInSeconds, 30 * 86400) : 30 * 86400 }
+          : {}),
       });
     } else {
-      // Normal login and registration do not carry over an older remembered session.
+      // An older API that issues no refresh token: do not keep a stale one.
       response.cookies.delete(REMEMBER_COOKIE);
     }
     return response;

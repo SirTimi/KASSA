@@ -17,7 +17,7 @@
         "foregroundImage": "./assets/images/kassa-adaptive-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.chiomachibudosteam.mobile"
+      "package": "com.kassa.app"
     },
     "web": {
       "output": "server",
