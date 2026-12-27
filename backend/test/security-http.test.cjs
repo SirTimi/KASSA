@@ -347,3 +347,83 @@ test('refunds need the permission, restore stock once and leave an audit trail',
   const paidTotal = await prisma.sale.aggregate({ where: { businessId: businessA.id, branchId: branchA.id, status: 'PAID' }, _sum: { total: true } });
   assert.equal(Number(report.summary.paidSales), Number(paidTotal._sum.total ?? 0));
 });
+
+test('billing: unfinished invoices never lock a business out and upgrades start at once', async () => {
+  const owner = await ownerAToken();
+  const keys = ['MONNIFY_ENVIRONMENT', 'MONNIFY_API_KEY', 'MONNIFY_SECRET_KEY', 'MONNIFY_CONTRACT_CODE', 'FRONTEND_URL'];
+  const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const realFetch = global.fetch;
+  // Stand-in for Monnify; every other request still goes to the real test server.
+  const gateway = { fail: false, counter: 0, invoices: new Map() };
+  const ok = body => new Response(JSON.stringify({ requestSuccessful: true, responseBody: body }), { status: 200 });
+  global.fetch = async (url, options) => {
+    const target = String(url);
+    if (!target.includes('monnify.com')) return realFetch(url, options);
+    if (target.endsWith('/auth/login')) return ok({ accessToken: 'token' });
+    if (target.includes('/transactions/query')) {
+      const invoice = gateway.invoices.get(new URL(target).searchParams.get('paymentReference'));
+      if (!invoice) return new Response(JSON.stringify({ requestSuccessful: false }), { status: 404 });
+      return ok({ paymentReference: invoice.reference, transactionReference: invoice.txRef, currencyCode: 'NGN', paymentStatus: invoice.paid ? 'PAID' : 'PENDING', amountPaid: invoice.paid ? invoice.amount : 0 });
+    }
+    if (gateway.fail) return new Response(JSON.stringify({ requestSuccessful: false }), { status: 500 });
+    const input = JSON.parse(options.body);
+    const invoice = { reference: input.paymentReference, txRef: 'MNFY|' + suffix.slice(0, 8) + '|' + (++gateway.counter), amount: input.amount, paid: false };
+    gateway.invoices.set(invoice.reference, invoice);
+    return ok({ paymentReference: invoice.reference, transactionReference: invoice.txRef, checkoutUrl: 'https://sandbox.sdk.monnify.com/checkout/' + gateway.counter });
+  };
+  const scope = { businessId: businessA.id };
+  const start = (planCode, status = 201) => post('/billing/initialize', owner, { ...scope, planCode }, status);
+  const pay = async reference => { gateway.invoices.get(reference).paid = true; return post('/billing/verify', owner, { ...scope, reference }); };
+  const row = reference => prisma.subscriptionCharge.findUnique({ where: { reference } });
+  const DAY = 86400000;
+  try {
+    Object.assign(process.env, { MONNIFY_ENVIRONMENT: 'sandbox', MONNIFY_API_KEY: 'MK_TEST_fixture', MONNIFY_SECRET_KEY: 'fixture-secret', MONNIFY_CONTRACT_CODE: 'fixture-contract', FRONTEND_URL: 'https://kassa.example.com' });
+    // Changing plan before paying retires the first invoice instead of blocking.
+    const starter = await start('starter_monthly');
+    assert.equal((await start('starter_monthly')).reference, starter.reference);
+    const growth = await start('growth_monthly');
+    assert.notEqual(growth.reference, starter.reference);
+    assert.equal((await row(starter.reference)).status, 'SUPERSEDED');
+    assert.equal(await prisma.subscriptionCharge.count({ where: { businessId: businessA.id, status: 'PENDING' } }), 1);
+
+    assert.equal((await pay(growth.reference)).status, 'SUCCEEDED');
+    let status = await get('/billing/status' + qs(scope), owner);
+    assert.equal(status.entitlement.tier, 'growth');
+    assert.equal(status.pending, null);
+
+    // A checkout that fails to start leaves nothing behind to block the next try.
+    gateway.fail = true;
+    await start('business_monthly', 502);
+    assert.equal(await prisma.subscriptionCharge.count({ where: { businessId: businessA.id, status: 'PENDING' } }), 0);
+    gateway.fail = false;
+
+    // Upgrade: Business starts now, Growth ends now, and its unused month
+    // (worth half a Business month) is added on.
+    const business = await start('business_monthly');
+    assert.equal((await pay(business.reference)).status, 'SUCCEEDED');
+    const [oldPlan, newPlan] = [await row(growth.reference), await row(business.reference)];
+    assert.equal(oldPlan.periodEnd.getTime(), newPlan.periodStart.getTime());
+    assert.ok(Math.abs(newPlan.periodStart.getTime() - Date.now()) < 60000);
+    const days = (newPlan.periodEnd.getTime() - newPlan.periodStart.getTime()) / DAY;
+    assert.ok(days > 44.9 && days <= 45, 'expected about 45 days, got ' + days);
+    status = await get('/billing/status' + qs(scope), owner);
+    assert.equal(status.entitlement.tier, 'business');
+    assert.equal(status.subscription.status, 'ACTIVE');
+
+    // The retired Starter invoice is paid late: the money still counts, and
+    // as a lower plan it queues after Business.
+    assert.equal((await pay(starter.reference)).status, 'SUCCEEDED');
+    const late = await row(starter.reference);
+    assert.equal(late.periodStart.getTime(), newPlan.periodEnd.getTime());
+    assert.equal((await get('/billing/status' + qs(scope), owner)).entitlement.tier, 'business');
+    // Paying twice for one invoice changes nothing.
+    await pay(business.reference);
+    assert.equal((await row(business.reference)).periodEnd.getTime(), newPlan.periodEnd.getTime());
+    // Staff and other tenants cannot start or verify billing here.
+    await post('/billing/initialize', staff.accessToken, { ...scope, planCode: 'starter_monthly' }, 403);
+    await post('/billing/verify', b.accessToken, { ...scope, reference: business.reference }, 403);
+  } finally {
+    global.fetch = realFetch;
+    for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
+  }
+});

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   SUBSCRIPTION_PLANS, SUBSCRIPTION_ENTITLEMENTS, PAID_PLAN_CODES,
-  businessEntitlement, featureGatesEnabled,
+  businessEntitlement, featureGatesEnabled, subscriptionPeriod,
 } from './subscription-access';
 
 import { monnifyConfig, monnifyToken, initializeMonnify, queryMonnify, trustedMonnifyCheckout, validMonnifyReference, monnifyAmountKobo, type GatewayDomain } from './monnify-gateway';
@@ -98,14 +98,27 @@ export class SubscriptionService {
       where: { businessId, status: 'PENDING', gatewayProvider: 'MONNIFY', gatewayDomain: domain },
     });
     if (pending) {
-      if (pending.planCode !== plan.code) throw new ConflictException('A different plan is awaiting verification. Resolve that payment first.');
-      if (trustedMonnifyCheckout(pending.checkoutUrl, domain)) {
+      const payable = trustedMonnifyCheckout(pending.checkoutUrl, domain);
+      if (payable && pending.planCode === plan.code) {
         return { reference: pending.reference, authorizationUrl: pending.checkoutUrl,
           environment: pending.gatewayDomain };
       }
-      throw new ConflictException(
-        'A billing attempt is pending verification. Do not start another payment; contact KASSA support if it cannot be resolved.',
-      );
+      // The owner wants a different plan, or checkout never started for the
+      // old invoice. An unfinished invoice must not lock the business out.
+      if (payable) {
+        // A link was issued, so money may already be on its way: ask Monnify first.
+        const settled = await this.verifyReference(pending.reference);
+        if (settled.status === 'SUCCEEDED') {
+          throw new ConflictException('Your earlier payment has just been confirmed. Check your subscription before paying again.');
+        }
+        if (!['PENDING', 'FAILED', 'EXPIRED', 'ABANDONED', 'CANCELLED'].includes(settled.status)) {
+          throw new ConflictException('A payment on your earlier invoice needs review. Contact KASSA support before paying again.');
+        }
+      }
+      // Stop offering the old invoice. If it is paid later anyway, verification still honours it.
+      await this.prisma.subscriptionCharge.updateMany({
+        where: { id: pending.id, status: 'PENDING' }, data: { status: 'SUPERSEDED' },
+      });
     }
     const owner = await this.prisma.user.findUnique({
       where: { id: userId }, select: { email: true, fullName: true },
@@ -131,17 +144,27 @@ export class SubscriptionService {
       throw cause;
     }
 
-    const result = await initializeMonnify(config, token, {
-      amount: plan.amountKobo / 100, currencyCode: 'NGN', paymentReference: ref,
-      customerEmail: owner.email, customerName: owner.fullName,
-      paymentDescription: 'KASSA subscription: ' + plan.name,
-      contractCode: config.contractCode,
-      redirectUrl: frontend + '/settings?billing=return',
-      paymentMethods: ['CARD', 'ACCOUNT_TRANSFER'],
-    });
-    if (result.paymentReference !== ref || !validMonnifyReference(result.transactionReference) ||
-        !trustedMonnifyCheckout(result.checkoutUrl, domain)) {
-      throw new BadGatewayException('Monnify returned an unexpected checkout. Verify the existing invoice before retrying.');
+    let result: Awaited<ReturnType<typeof initializeMonnify>>;
+    try {
+      result = await initializeMonnify(config, token, {
+        amount: plan.amountKobo / 100, currencyCode: 'NGN', paymentReference: ref,
+        customerEmail: owner.email, customerName: owner.fullName,
+        paymentDescription: 'KASSA subscription: ' + plan.name,
+        contractCode: config.contractCode,
+        redirectUrl: frontend + '/settings?billing=return',
+        paymentMethods: ['CARD', 'ACCOUNT_TRANSFER'],
+      });
+      if (result.paymentReference !== ref || !validMonnifyReference(result.transactionReference) ||
+          !trustedMonnifyCheckout(result.checkoutUrl, domain)) {
+        throw new BadGatewayException('Monnify returned an unexpected checkout. Try again.');
+      }
+    } catch (cause) {
+      // No checkout link reached the owner, so this invoice cannot be paid
+      // through KASSA. Release it instead of leaving the business unable to subscribe.
+      await this.prisma.subscriptionCharge.updateMany({
+        where: { reference: ref, status: 'PENDING' }, data: { status: 'SUPERSEDED' },
+      });
+      throw cause;
     }
     await this.prisma.subscriptionCharge.update({
       where: { reference: ref }, data: { checkoutUrl: result.checkoutUrl, gatewayReference: result.transactionReference },
@@ -169,7 +192,11 @@ export class SubscriptionService {
     const config = monnifyConfig();
     if (config.domain !== charge.gatewayDomain) throw new ConflictException('Billing environment mismatch');
     if (charge.status === 'SUCCEEDED') return { reference, status: 'SUCCEEDED', expiresAt: charge.periodEnd?.toISOString() ?? null };
-    if (charge.status !== 'PENDING') return { reference, status: charge.status, expiresAt: null };
+    // A superseded invoice is no longer offered, but if the customer paid it
+    // anyway the money must still buy a subscription.
+    if (charge.status !== 'PENDING' && charge.status !== 'SUPERSEDED') {
+      return { reference, status: charge.status, expiresAt: null };
+    }
 
     const data = await queryMonnify(config, reference);
     // Monnify's documented status responses use currencyCode or currency.
@@ -184,7 +211,7 @@ export class SubscriptionService {
       // Partial/overpayments and reversals require operator reconciliation.
       // Only provider-confirmed, zero-payment expired/failed invoices can be replaced.
       if (['FAILED', 'EXPIRED'].includes(data.paymentStatus ?? '') && monnifyAmountKobo(data.amountPaid) === 0) {
-        await this.prisma.subscriptionCharge.updateMany({ where: { reference, status: 'PENDING' }, data: { status: 'FAILED' } });
+        await this.prisma.subscriptionCharge.updateMany({ where: { reference, status: charge.status }, data: { status: 'FAILED' } });
         return { reference, status: 'FAILED', expiresAt: null };
       }
       return { reference, status: data.paymentStatus ?? 'PENDING', expiresAt: null };
@@ -196,21 +223,38 @@ export class SubscriptionService {
     const parsed = typeof data.paidOn === 'string' && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(data.paidOn) ? Date.parse(data.paidOn) : NaN;
     const now = new Date();
     const paidAt = Number.isFinite(parsed) && parsed <= now.getTime() + 300000 && parsed >= charge.createdAt.getTime() - 300000 ? new Date(parsed) : now;
-    await this.prisma.$transaction(async tx => {
-      const current = await tx.subscriptionCharge.findUnique({ where: { reference } });
-      if (!current || current.status !== 'PENDING') return;
-      const latest = await tx.subscriptionCharge.findFirst({
-        where: { businessId: current.businessId, status: 'SUCCEEDED', gatewayDomain: current.gatewayDomain },
-        orderBy: { periodEnd: 'desc' }, select: { periodEnd: true },
-      });
-      const start = latest?.periodEnd && latest.periodEnd > paidAt ? latest.periodEnd : paidAt;
-      const end = new Date(start.getTime() + current.durationDays * 86_400_000);
-      await tx.subscriptionCharge.updateMany({
-        where: { id: current.id, status: 'PENDING', gatewayProvider: 'MONNIFY', gatewayDomain: config.domain },
-        data: { status: 'SUCCEEDED', providerTxnId: 'MONNIFY:' + config.domain + ':' + transactionReference,
-          gatewayReference: transactionReference, confirmedAt: paidAt, periodStart: start, periodEnd: end },
-      });
-    });
+    try {
+      await this.prisma.$transaction(async tx => {
+        const current = await tx.subscriptionCharge.findUnique({ where: { reference } });
+        if (!current || (current.status !== 'PENDING' && current.status !== 'SUPERSEDED')) return;
+        // Paid periods that have not ended yet decide whether this is a
+        // renewal (queue after them) or an upgrade (start now, with credit).
+        const running = await tx.subscriptionCharge.findMany({
+          where: { businessId: current.businessId, status: 'SUCCEEDED', gatewayDomain: current.gatewayDomain,
+            periodEnd: { gt: paidAt } },
+          select: { id: true, planCode: true, amountKobo: true, durationDays: true, periodStart: true, periodEnd: true },
+        });
+        const period = subscriptionPeriod(current, running, paidAt);
+        const claimed = await tx.subscriptionCharge.updateMany({
+          where: { id: current.id, status: current.status, gatewayProvider: 'MONNIFY', gatewayDomain: config.domain },
+          data: { status: 'SUCCEEDED', providerTxnId: 'MONNIFY:' + config.domain + ':' + transactionReference,
+            gatewayReference: transactionReference, confirmedAt: paidAt, periodStart: period.start, periodEnd: period.end },
+        });
+        if (claimed.count !== 1) return;
+        // Their unused value is now part of the new period, so the lower plans end here.
+        for (const old of period.replaced) {
+          await tx.subscriptionCharge.updateMany({
+            where: { id: old.id, status: 'SUCCEEDED' },
+            data: { periodEnd: paidAt, ...(old.periodStart && old.periodStart > paidAt ? { periodStart: paidAt } : {}) },
+          });
+        }
+      }, { isolationLevel: 'Serializable' });
+    } catch (cause) {
+      if ((cause as { code?: string })?.code === 'P2034') {
+        throw new ConflictException('Billing was updated at the same time. Verify the payment again.');
+      }
+      throw cause;
+    }
     const saved = await this.prisma.subscriptionCharge.findUnique({ where: { reference } });
     return { reference, status: saved?.status ?? 'PENDING', expiresAt: saved?.periodEnd?.toISOString() ?? null };
   }
