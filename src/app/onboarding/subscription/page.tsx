@@ -59,8 +59,10 @@ export default function OnboardingSubscriptionPage() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    return () => { sequence.current++; };
+    const counter = sequence;
+    const timer = setTimeout(() => { void refresh(); }, 0);
+    // Bumping the counter makes any load still in flight ignore its answer.
+    return () => { clearTimeout(timer); counter.current++; };
   }, [refresh]);
 
   async function purchase(planCode: string) {

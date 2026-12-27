@@ -62,6 +62,10 @@ export default function Sales() {
   const [localSales, setLocalSales] = useState<OfflineCashRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Sales arrive 100 at a time; a full batch means there may be older ones.
+  const [olderPage, setOlderPage] = useState(1);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
 
   const refresh = useCallback(async (isCurrent: () => boolean = () => true) => {
     if (!scope || !user) {
@@ -107,6 +111,8 @@ export default function Sales() {
       if (isCurrent()) {
         setSales(list);
         setSummary(today);
+        setOlderPage(1);
+        setHasOlder(list.length === 100);
       }
     } catch (cause) {
       if (isCurrent()) {
@@ -118,6 +124,25 @@ export default function Sales() {
       if (isCurrent()) setLoading(false);
     }
   }, [scope, user, session, disconnected]);
+
+  const loadOlder = async () => {
+    if (!scope || loadingOlder || loading || !hasOlder) return;
+    setLoadingOlder(true);
+    try {
+      const next = olderPage + 1;
+      const list = await session.request<CheckoutSale[]>('sales/mine?businessId=' + encodeURIComponent(scope.businessId) +
+        '&branchId=' + encodeURIComponent(scope.branchId) + '&page=' + next);
+      if (!Array.isArray(list)) throw new Error('Invalid response from the sales service.');
+      setSales(current => {
+        const seen = new Set(current.map(sale => sale.id));
+        return [...current, ...list.filter(sale => !seen.has(sale.id))];
+      });
+      setOlderPage(next);
+      setHasOlder(list.length === 100);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load older sales.');
+    } finally { setLoadingOlder(false); }
+  };
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -274,15 +299,20 @@ export default function Sales() {
         </View>
       </Pressable>;
     })}
+    {hasOlder && !disconnected && <Pressable accessibilityRole="button" disabled={loadingOlder}
+      onPress={() => { void loadOlder(); }} style={s.olderButton}>
+      <Text style={s.retry}>{loadingOlder ? 'Loading…' : 'Load older sales'}</Text>
+    </Pressable>}
     <Text style={s.footer}>
       {filter === 'Today' ? "Showing today's transactions" :
-        filter === 'This week' ? "Showing this week's transactions" : 'Showing recent transactions'}
-      {sales.length >= 100 ? ' · Latest 100 records' : ''}
+        filter === 'This week' ? "Showing this week's transactions" : 'Showing your transactions'}
+      {hasOlder ? ' · ' + sales.length + ' loaded so far' : ''}
     </Text>
   </KScreen>;
 }
 
 const s = StyleSheet.create({
+  olderButton: { alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 18 },
   header: { flexDirection: 'row', alignItems: 'center', marginBottom: 18, gap: 10 },
   localBanner: { borderWidth: 1, borderColor: C.mintBorder, backgroundColor: C.mint, borderRadius: 9, padding: 13, marginBottom: 15 },
   localHeading: { fontSize: 14, fontWeight: '800', color: C.greenDark },

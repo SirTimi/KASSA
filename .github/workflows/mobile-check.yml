@@ -33,7 +33,7 @@ jobs:
       - name: Install exact dependencies
         run: npm ci
       - name: Lint
-        run: npx eslint .
+        run: npx eslint . --max-warnings 0
       - name: Logic tests
         run: npm test
       - name: TypeScript validation

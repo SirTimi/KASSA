@@ -12,6 +12,7 @@ import { openLegalPage } from '@/components/kassa-demo/legal';
 
 const accountLinks = [
   { title: 'Switch branch', route: '/cashier/switch-branch', icon: { ios: 'building.2', android: 'store', web: 'store' } },
+  { title: 'My details', route: '/cashier/edit-profile', icon: { ios: 'person.text.rectangle', android: 'badge', web: 'badge' } },
   { title: 'Change Password', route: '/cashier/change-password', icon: { ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' } },
 ] as const;
 

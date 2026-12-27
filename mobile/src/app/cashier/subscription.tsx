@@ -18,6 +18,7 @@ export default function SubscriptionSummary() {
   const router = useRouter();
   const session = useKassaSession();
   const scope = session.scope;
+  const request = session.request;
   const [result, setResult] = useState<BillingSummary | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -29,12 +30,12 @@ export default function SubscriptionSummary() {
       setLoading(false); setError('Sign in as the business owner to view your subscription.');
       return;
     }
-    void session.request<BillingSummary>('billing/status?businessId=' + encodeURIComponent(scope.businessId))
+    void request<BillingSummary>('billing/status?businessId=' + encodeURIComponent(scope.businessId))
       .then(data => { if (active) setResult(data); })
       .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : 'Could not load your plan.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [scope, session.request]));
+  }, [scope, request]));
 
   return <KScreen nav={false} showBrand loginSizedBrand>
     <View style={s.icon}><SymbolView name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }} size={30} tintColor={C.green}/></View>

@@ -1,13 +1,13 @@
 import React, { useCallback, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { File, Paths } from 'expo-file-system';
 import { SymbolView } from 'expo-symbols';
 import { useKassaSession } from '@/components/kassa-demo/api';
 import { C, naira } from '@/components/kassa-demo/theme';
-import { KScreen } from '@/components/kassa-demo/ui';
+import { KButton, KScreen, KTag } from '@/components/kassa-demo/ui';
 import {
-  expenseError, expenseReceiptPath, formattedDate, type Expense, type ExpenseList,
+  expenseCategories, expenseError, expenseReceiptPath, formattedDate, type Expense, type ExpenseList,
 } from '@/components/kassa-demo/expenses-data';
 
 const icon = (name: React.ComponentProps<typeof SymbolView>['name'], size = 19, color: string = C.green) =>
@@ -24,6 +24,8 @@ export default function ExpenseDetail() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // The editable copy while the owner corrects this expense.
+  const [draft, setDraft] = useState<{ title: string; notes: string; amount: string; category: string; spentAt: string } | null>(null);
 
   const load = useCallback(async (isActive: () => boolean = () => true) => {
     if (!scope || !owner || !id) return;
@@ -73,6 +75,59 @@ export default function ExpenseDetail() {
     } catch (cause) {
       setError(expenseError(cause, 'Could not open the receipt on this device.'));
     } finally { setBusy(false); }
+  }
+
+  const expensePath = () => 'expenses/' + encodeURIComponent(expense?.id ?? '') +
+    '?businessId=' + encodeURIComponent(scope?.businessId ?? '');
+
+  function startEdit() {
+    if (!expense) return;
+    const [first = '', ...rest] = expense.description.split('\n\n');
+    setDraft({ title: first, notes: rest.join('\n\n'), amount: expense.amount, category: expense.category, spentAt: expense.spentAt.slice(0, 10) });
+    setError('');
+  }
+
+  async function saveEdit() {
+    if (!scope || !owner || !expense || !draft || busy) return;
+    const amount = draft.amount.trim();
+    if (!/^(?:0|[1-9]\d{0,10})(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) return setError('Enter a positive amount, for example 2500 or 2500.50.');
+    if (!draft.title.trim()) return setError('Enter what the expense was for.');
+    const description = draft.title.trim() + (draft.notes.trim() ? '\n\n' + draft.notes.trim() : '');
+    if (description.length > 500) return setError('Keep the title and notes within 500 characters.');
+    const date = new Date(draft.spentAt + 'T00:00:00.000Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.spentAt) || Number.isNaN(date.valueOf()) ||
+        date.toISOString().slice(0, 10) !== draft.spentAt) return setError('Enter the date as YYYY-MM-DD.');
+    const [whole, fraction = ''] = amount.split('.');
+    setBusy(true); setError('');
+    try {
+      await session.request(expensePath(), {
+        amount: whole + '.' + fraction.padEnd(2, '0'), category: draft.category, description, spentAt: draft.spentAt,
+      }, 'PATCH');
+      setDraft(null);
+      await load();
+    } catch (cause) {
+      setError(expenseError(cause, 'Could not update the expense.'));
+    } finally { setBusy(false); }
+  }
+
+  function confirmDelete() {
+    if (!expense || busy) return;
+    Alert.alert('Delete this expense?',
+      naira(Number(expense.amount)) + ' will no longer count in totals or profit' +
+        (expense.hasReceipt ? ', and its receipt is deleted too' : '') + '. This cannot be undone.',
+      [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void remove(); } }]);
+  }
+
+  async function remove() {
+    if (!scope || !owner || !expense || busy) return;
+    setBusy(true); setError('');
+    try {
+      await session.request(expensePath(), undefined, 'DELETE');
+      router.back();
+    } catch (cause) {
+      setError(expenseError(cause, 'Could not delete the expense.'));
+      setBusy(false);
+    }
   }
 
   async function attachReceipt() {
@@ -150,6 +205,36 @@ export default function ExpenseDetail() {
         </View>
       </View>
 
+      {draft ? <View style={s.editCard}>
+        <Text style={s.section}>Correct this expense</Text>
+        <Text style={s.detailLabel}>What was it for?</Text>
+        <TextInput style={s.input} value={draft.title} maxLength={200} editable={!busy}
+          onChangeText={title => setDraft({ ...draft, title })}/>
+        <Text style={s.detailLabel}>Amount (₦)</Text>
+        <TextInput style={s.input} value={draft.amount} keyboardType="decimal-pad" editable={!busy}
+          onChangeText={amount => setDraft({ ...draft, amount })}/>
+        <Text style={s.detailLabel}>Date (YYYY-MM-DD)</Text>
+        <TextInput style={s.input} value={draft.spentAt} autoCapitalize="none" editable={!busy}
+          onChangeText={spentAt => setDraft({ ...draft, spentAt })}/>
+        <Text style={s.detailLabel}>Category</Text>
+        <View style={s.tags}>
+          {expenseCategories.map(item => <KTag key={item} text={item} selected={draft.category === item}
+            onPress={() => setDraft({ ...draft, category: item })}/>)}
+        </View>
+        <Text style={s.detailLabel}>Notes</Text>
+        <TextInput style={[s.input, s.notesInput]} value={draft.notes} multiline editable={!busy}
+          onChangeText={notes => setDraft({ ...draft, notes })}/>
+        <KButton text={busy ? 'Saving…' : 'Save changes'} disabled={busy} onPress={() => { void saveEdit(); }}/>
+        <KButton text="Cancel" variant="outline" disabled={busy} onPress={() => setDraft(null)}/>
+      </View> : <View style={s.actions}>
+        <Pressable accessibilityRole="button" style={s.receiptAction} disabled={busy} onPress={startEdit}>
+          <Text style={s.receiptActionText}>Edit expense</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={[s.receiptAction, s.deleteAction]} disabled={busy} onPress={confirmDelete}>
+          <Text style={s.deleteText}>{busy ? 'Working…' : 'Delete expense'}</Text>
+        </Pressable>
+      </View>}
+
       <Text style={s.section}>Receipt</Text>
       {expense.hasReceipt ? <View style={s.receiptCard}>
         {imageUri ? <Image accessibilityLabel="Attached expense receipt" source={{ uri: imageUri }}
@@ -211,5 +296,14 @@ const s = StyleSheet.create({
     borderStyle: 'dashed', borderRadius: 11, padding: 24,
     alignItems: 'center', justifyContent: 'center', gap: 8 },
   hint: { color: C.muted, fontSize: 13 },
+  actions: { marginBottom: 26 },
+  deleteAction: { borderColor: C.danger },
+  deleteText: { color: C.danger, fontSize: 14, fontWeight: '800' },
+  editCard: { backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12,
+    padding: 14, marginBottom: 26, gap: 8 },
+  input: { borderWidth: 1, borderColor: C.border, borderRadius: 9, backgroundColor: C.white,
+    paddingHorizontal: 12, minHeight: 44, fontSize: 14, color: C.title, marginBottom: 6 },
+  notesInput: { minHeight: 80, textAlignVertical: 'top', paddingTop: 10 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 6 },
   error: { color: C.danger, fontSize: 14, marginBottom: 15 },
 });

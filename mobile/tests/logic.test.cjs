@@ -114,3 +114,21 @@ test('offline queue: a sale held for the owner no longer counts as stuck on the 
   assert.equal(stillOnDevice('HELD'), false);
   assert.equal(stillOnDevice('SYNCED'), false);
 });
+
+test('transaction filters become the server query, in Lagos calendar days', () => {
+  const { salesPageQuery, lagosDay, SALES_PAGE_SIZE } = load(base + 'sales-query.ts');
+  const scope = { businessId: 'biz 1', branchId: 'br/2' };
+  // 23:30 UTC on 27 Dec is already 28 Dec in Lagos (UTC+1).
+  const now = Date.UTC(2026, 11, 27, 23, 30);
+  assert.equal(lagosDay(now), '2026-12-28');
+  const all = salesPageQuery(scope, { period: 'All time', status: 'All statuses', channel: 'All payments', search: '  ' }, 1, now);
+  assert.equal(all, 'businessId=biz%201&branchId=br%2F2&page=1&pageSize=' + SALES_PAGE_SIZE);
+  const today = new URLSearchParams(salesPageQuery(scope, { period: 'Today', status: 'Failed', channel: 'Transfer', search: ' Ada & co ' }, 3, now));
+  assert.deepEqual([today.get('from'), today.get('to'), today.get('status'), today.get('channel'), today.get('q'), today.get('page')],
+    ['2026-12-28', '2026-12-28', 'FAILED', 'BANK_TRANSFER', 'Ada & co', '3']);
+  const week = new URLSearchParams(salesPageQuery(scope, { period: 'Last 7 days', status: 'Successful', channel: 'Bank transfer', search: '' }, 1, now));
+  assert.deepEqual([week.get('from'), week.get('to'), week.get('status'), week.get('channel'), week.has('q')],
+    ['2026-12-22', '2026-12-28', 'SUCCESS', 'BANK_TRANSFER', false]);
+  // An unknown filter value is left out instead of being sent as-is.
+  assert.equal(new URLSearchParams(salesPageQuery(scope, { period: 'All time', status: 'Weird', channel: 'Barter', search: 'x'.repeat(200) }, 1, now)).get('q').length, 80);
+});

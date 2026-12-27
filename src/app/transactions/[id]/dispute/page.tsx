@@ -26,12 +26,14 @@ export default function DisputeTransactionPage() {
   const endpoint = "/api/sales/" + encodeURIComponent(id) + "/dispute";
   useEffect(() => {
     let alive = true;
-    setLoading(true); setError(""); setSale(null); setDispute(null);
-    Promise.all([getSale(id), inventoryFetch<Result>(endpoint)]).then(([transaction, result]) => {
-      if (alive) { setSale(transaction); setDispute(result.dispute); }
-    }).catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Unable to load transaction."); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    const timer = setTimeout(() => {
+      setLoading(true); setError(""); setSale(null); setDispute(null);
+      Promise.all([getSale(id), inventoryFetch<Result>(endpoint)]).then(([transaction, result]) => {
+        if (alive) { setSale(transaction); setDispute(result.dispute); }
+      }).catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Unable to load transaction."); })
+        .finally(() => { if (alive) setLoading(false); });
+    }, 0);
+    return () => { alive = false; clearTimeout(timer); };
   }, [id, endpoint]);
   async function submit() {
     if (!sale || dispute || busy || !reason || !description.trim()) return;

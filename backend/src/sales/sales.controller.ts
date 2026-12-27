@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
-import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesExportQueryDto, SalesListQueryDto, SalesPageQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesExportQueryDto, SalesListQueryDto, SalesMineQueryDto, SalesPageQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 import { SalesService } from './sales.service';
 import { SaleDisputeDto } from './dto/sale-dispute.dto';
 
@@ -45,8 +45,8 @@ export class SalesController {
   }
 
   @Get('mine')
-  @ApiOperation({ summary: 'List the current cashier’s latest 100 sales for their authorised branch' })
-  mine(@Req() request: AuthenticatedRequest, @Query() query: SalesListQueryDto) {
+  @ApiOperation({ summary: 'List the current cashier’s own sales for their authorised branch, newest first, 100 per page' })
+  mine(@Req() request: AuthenticatedRequest, @Query() query: SalesMineQueryDto) {
     return this.sales.mine(request.userId, query);
   }
 

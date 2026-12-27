@@ -868,6 +868,7 @@ function ProductsPageContent() {
                           className="text-sm font-medium text-emerald-700 hover:text-emerald-800">
                           View › 
                         </button> 
+                        {context?.myRole === "Owner" && <>
                         <button type="button" disabled={categoryBusy} onClick={() => void renameCategory(c)}
                           className="ml-4 text-sm font-medium text-gray-700 hover:text-gray-900 disabled:opacity-50">Rename</button>
                         <button type="button" disabled={categoryBusy} onClick={() => void changeCategory(c, { isActive: c.status !== "Active" })}
@@ -878,6 +879,7 @@ function ProductsPageContent() {
                           <button type="button" disabled={categoryBusy} onClick={() => void deleteCategory(c)}
                             className="ml-4 text-sm font-medium text-red-700 hover:text-red-800 disabled:opacity-50">Delete</button>
                         )}
+                        </>}
                       </td> 
                     </tr> 
                   ))} 

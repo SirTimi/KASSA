@@ -246,6 +246,8 @@ type Session = {
   selectScope(scope: KassaScope): void;
   signOut(): Promise<void>;
   request<T>(path: string, body?: unknown, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'): Promise<T>;
+  /** Saves the signed-in person's own name and phone number, and returns the saved details. */
+  updateProfile(input: { fullName?: string; phone?: string }): Promise<{ fullName: string; phone: string | null }>;
   uploadReceipt(path: string, file: File): Promise<void>;
   downloadReceipt(path: string): Promise<Uint8Array>;
 };
@@ -488,7 +490,14 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     return response.bytes();
   }, [authorizedFileFetch]);
 
-  const value = useMemo(() => ({ user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, uploadReceipt, downloadReceipt }), [user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, uploadReceipt, downloadReceipt]);
+  const updateProfile = useCallback(async (input: { fullName?: string; phone?: string }) => {
+    const saved = await request<{ fullName: string; phone: string | null }>('auth/me', input, 'PATCH');
+    // Keep the name shown around the app in step with what was saved.
+    setUser(current => current ? { ...current, fullName: saved.fullName } : current);
+    return saved;
+  }, [request]);
+
+  const value = useMemo(() => ({ user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, updateProfile, uploadReceipt, downloadReceipt }), [user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, updateProfile, uploadReceipt, downloadReceipt]);
   return (
     <SessionContext.Provider value={value}>
       {children}

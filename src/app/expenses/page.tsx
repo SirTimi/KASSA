@@ -59,8 +59,8 @@ export default function ExpensesPage() {
   }, []);
   useEffect(() => {
     let alive = true;
-    setLoading(true); setData(null); setError("");
     async function load() {
+      setLoading(true); setData(null); setError("");
       try {
         const scope = await getInventoryContext();
         if (scope.myRole !== "Owner") throw new Error("Only business owners can manage expenses.");
@@ -70,8 +70,9 @@ export default function ExpensesPage() {
       } catch (cause) { if (alive) { setContext(null); setError(cause instanceof Error ? cause.message : "Unable to load expenses."); } }
       finally { if (alive) setLoading(false); }
     }
-    void load();
-    return () => { alive = false; };
+    // Started just after the render so the resets above are not part of it.
+    const timer = setTimeout(() => { if (alive) void load(); }, 0);
+    return () => { alive = false; clearTimeout(timer); };
   }, [revision, month, allBranches]);
 
   async function save() {

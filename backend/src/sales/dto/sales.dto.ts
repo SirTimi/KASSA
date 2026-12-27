@@ -33,6 +33,11 @@ export class SalesListQueryDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') businessId!: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') branchId!: string;
 }
+/** The cashier's own sales, 100 at a time. Page 1 is the newest, as before. */
+export class SalesMineQueryDto extends SalesListQueryDto {
+  @ApiPropertyOptional({ minimum: 1, default: 1 })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100000) page?: number;
+}
 export const SALE_STATUS_FILTERS = ['SUCCESS', 'PENDING', 'FAILED', 'CANCELLED', 'REFUNDED', 'NEEDS_REVIEW'] as const;
 export const SALE_CHANNEL_FILTERS = ['CASH', 'BANK_TRANSFER', 'POS', 'CARD', 'USSD', 'WALLET'] as const;
 

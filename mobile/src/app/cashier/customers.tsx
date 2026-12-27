@@ -1,5 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import { usePagedSales, useSettledText } from '@/components/kassa-demo/paged-sales';
+import { salesPeriods, salesStatuses, type SalesPeriod, type SalesStatus } from '@/components/kassa-demo/sales-query';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useKassaSession, type CheckoutSale } from '@/components/kassa-demo/api';
 import { KScreen } from '@/components/kassa-demo/ui';
@@ -10,10 +12,11 @@ import {
   InlineNotice, money,
 } from '@/components/kassa-demo/business-ui';
 
-type Period = 'Today' | 'Last 7 days' | 'All recent';
-type Status = 'All statuses' | 'Successful' | 'Pending' | 'Failed';
-const periods: Period[] = ['Today', 'Last 7 days', 'All recent'];
-const statuses: Status[] = ['All statuses', 'Successful', 'Pending', 'Failed'];
+type Period = SalesPeriod;
+type Status = SalesStatus;
+const periods = salesPeriods;
+const statuses = salesStatuses;
+type SavedCustomer = { id: string; fullName: string; phone: string | null; purchases: number; lastPurchase: string | null };
 const channels = ['All payments', 'Cash', 'Bank transfer', 'POS', 'Card', 'USSD', 'Wallet'];
 
 function paymentChannel(sale: CheckoutSale): string {
@@ -33,58 +36,54 @@ function paymentStatus(sale: CheckoutSale): Exclude<Status, 'All statuses'> {
   if (sale.status === 'FAILED' || sale.payments.some(item => item.status === 'FAILED')) return 'Failed';
   return 'Pending';
 }
-function dayInLagos(date: Date | string): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date(date));
-  const part = (type: string) => parts.find(item => item.type === type)?.value || '00';
-  return part('year') + '-' + part('month') + '-' + part('day');
-}
-function withinPeriod(date: string, period: Period): boolean {
-  if (period === 'All recent') return true;
-  const timestamp = Date.parse(date);
-  if (!Number.isFinite(timestamp)) return false;
-  if (period === 'Today') return dayInLagos(date) === dayInLagos(new Date());
-  return timestamp >= Date.now() - 7 * 86400000;
-}
-
 export default function Customers() {
   const session = useKassaSession();
   const router = useRouter();
   const scope = session.scope;
-  const [sales, setSales] = useState<CheckoutSale[]>([]);
+  const [saved, setSaved] = useState<SavedCustomer[]>([]);
+  const [showSaved, setShowSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [savedError, setSavedError] = useState('');
   const [channel, setChannel] = useState('All payments');
   const [status, setStatus] = useState<Status>('All statuses');
   const [period, setPeriod] = useState<Period>('Last 7 days');
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  // Filters and search are applied by the server across every sale in the
+  // branch; older sales are added a page at a time.
+  const settledQuery = useSettledText(query);
+  const paged = usePagedSales(session.request, scope, { period, status, channel, search: settledQuery });
+  const { load: loadSales, loading } = paged;
+  const error = scope ? paged.error : 'Select a branch to view transaction-linked customers.';
+  const request = session.request;
 
   const reload = useCallback(async (stillMounted: () => boolean = () => true) => {
-    if (!scope) {
-      if (stillMounted()) { setSales([]); setError('Select a branch to view transaction-linked customers.'); }
-      return;
-    }
-    if (stillMounted()) { setLoading(true); setError(''); }
+    if (!scope) return;
+    // The saved customer records of the business (not tied to one branch).
+    request<SavedCustomer[]>('customers?businessId=' + encodeURIComponent(scope.businessId))
+      .then(list => { if (stillMounted()) { setSaved(Array.isArray(list) ? list : []); setSavedError(''); } })
+      .catch(cause => {
+        if (stillMounted()) { setSaved([]); setSavedError(cause instanceof Error ? cause.message : 'Cannot load saved customers.'); }
+      });
+    await loadSales(stillMounted);
+  }, [scope, request, loadSales]);
+
+  function confirmDelete(customer: SavedCustomer) {
+    if (busy) return;
+    Alert.alert('Delete ' + customer.fullName + '?',
+      'Their past sales stay on record with their name on each receipt. This cannot be undone.',
+      [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void remove(customer); } }]);
+  }
+  async function remove(customer: SavedCustomer) {
+    if (!scope || busy) return;
+    setBusy(true); setSavedError('');
     try {
-      // We use recorded transactions, not a separate or fabricated customer list.
-      const result = await session.request<CheckoutSale[]>(
-        'sales?businessId=' + encodeURIComponent(scope.businessId) +
-        '&branchId=' + encodeURIComponent(scope.branchId),
-      );
-      if (!Array.isArray(result)) throw new Error('Unexpected sales response.');
-      if (stillMounted()) setSales(result.filter(sale =>
-        !sale.payments.some(payment => payment.provider === 'PAYSTACK_TEST')));
+      await request('customers/' + encodeURIComponent(customer.id) + '?businessId=' + encodeURIComponent(scope.businessId), undefined, 'DELETE');
+      setSaved(list => list.filter(item => item.id !== customer.id));
     } catch (cause) {
-      if (stillMounted()) {
-        setSales([]);
-        setError(cause instanceof Error ? cause.message : 'Cannot load transaction history.');
-      }
-    } finally {
-      if (stillMounted()) setLoading(false);
-    }
-  }, [scope, session]);
+      setSavedError(cause instanceof Error ? cause.message : 'Could not delete this customer.');
+    } finally { setBusy(false); }
+  }
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -92,22 +91,12 @@ export default function Customers() {
     return () => { active = false; };
   }, [reload]));
 
-  const filtered = useMemo(() => sales.filter(sale => {
-    const name = customerName(sale);
-    const payment = paymentChannel(sale);
-    const searchText = [
-      name ?? '', payment, sale.reference, sale.cashier ?? '',
-      ...sale.items.map(item => item.name),
-    ].join(' ').toLowerCase();
-    return withinPeriod(sale.createdAt, period) &&
-      (channel === 'All payments' || channel === payment) &&
-      (status === 'All statuses' || status === paymentStatus(sale)) &&
-      searchText.includes(query.trim().toLowerCase());
-  }), [sales, channel, status, period, query]);
+  const filtered = useMemo(() => paged.sales.filter(sale =>
+    !sale.payments.some(payment => payment.provider === 'PAYSTACK_TEST')), [paged.sales]);
 
   const named = filtered.filter(sale => customerName(sale) != null).length;
   const unnamed = filtered.length - named;
-  const paid = filtered.filter(sale => paymentStatus(sale) === 'Successful').length;
+  const paid = paged.summary?.successful ?? 0;
 
   return <KScreen showBrand={false} showPreviewLabel={false}>
     <ScreenHeading title="Customers" subtitle="Customer information available from recorded transactions"
@@ -122,12 +111,21 @@ export default function Customers() {
     </View>
     <SearchBox value={query} onChangeText={setQuery} placeholder="Search customer or transaction reference"/>
     <MetricGrid items={[
-      { label: 'Transactions', value: String(filtered.length), note: 'Matching recent records' },
-      { label: 'Customer name available', value: String(named), note: 'Identity supplied with sale' },
+      { label: 'Transactions', value: String(paged.total), note: 'Matching these filters' },
+      { label: 'Customer name available', value: String(named), note: 'Among the ' + filtered.length + ' loaded' },
       { label: 'Customer details unavailable', value: String(unnamed), note: 'Payment method shown instead' },
-      { label: 'Successful payments', value: String(paid), note: 'Confirmed sales in this view' },
+      { label: 'Successful payments', value: String(paid), note: 'Confirmed sales matching these filters' },
     ]}/>
     <InlineNotice text="KASSA shows customer details only when the transaction supplies them. Bank transfer or POS labels are payment methods, not verified customer identities."/>
+    {(saved.length > 0 || !!savedError) && <>
+      <ListHeading title={'Saved customers (' + saved.length + ')'} action={showSaved ? 'Hide' : 'Show'}
+        onPress={() => setShowSaved(value => !value)}/>
+      {!!savedError && <InlineNotice warning text={savedError}/>}
+      {showSaved && saved.map(customer => <RecordRow key={customer.id} title={customer.fullName}
+        subtitle={(customer.phone || 'No phone number') + ' · ' + customer.purchases + (customer.purchases === 1 ? ' paid sale' : ' paid sales')}
+        detail={busy ? 'Working…' : 'Tap to delete this customer record'}
+        onPress={() => confirmDelete(customer)}/>)}
+    </>}
     {loading && <Text style={s.loading}>Loading customer transactions…</Text>}
     {!!error && <InlineNotice warning text={error}/>}
     <ListHeading title="Customer transaction history" action={showAll ? 'Show less' : 'View all'}
@@ -145,8 +143,10 @@ export default function Customers() {
         tone={state === 'Successful' ? 'green' : state === 'Failed' ? 'red' : 'orange'}
         onPress={() => router.push({ pathname: '/cashier/transaction-detail', params: { saleId: sale.id } })}/>;
     })}
+    {showAll && paged.hasMore && <SmallAction secondary disabled={paged.loadingMore}
+      label={paged.loadingMore ? 'Loading…' : 'Load older transactions'} onPress={paged.loadMore}/>}
     <Text style={s.footer}>
-      Records are limited to transactions currently returned for this branch. This is not a complete lifetime customer directory.
+      Showing {showAll ? filtered.length : Math.min(12, filtered.length)} of {paged.total} transactions for this branch.
     </Text>
   </KScreen>;
 }

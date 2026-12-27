@@ -1133,3 +1133,29 @@ test('the business can see transactions its staff reported to support', async ()
   await get('/sales/disputes' + qs(scopeA()), blind.token, 403);
   await get('/sales/disputes' + qs(scopeA()), b.accessToken, 403);
 });
+
+test('a cashier can page back through their own sales beyond the newest 100', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const cashier = await memberOfA('paging-cashier', ['Manage sales']);
+  const newest = await sale(cashier.token);
+  // 104 older sales written straight to the database: the limit under test is
+  // the list's, not the checkout's.
+  const old = Date.now() - 86_400_000;
+  await prisma.sale.createMany({ data: Array.from({ length: 104 }, (_, index) => ({
+    reference: 'PAGE-' + randomUUID(), businessId: businessA.id, branchId: branchA.id, cashierId: cashier.user.id,
+    status: 'PAID', subtotal: '10.00', total: '10.00', createdAt: new Date(old - index * 1000),
+  })) });
+  const first = await get('/sales/mine' + qs(scopeA()), cashier.token);
+  const second = await get('/sales/mine' + qs({ ...scopeA(), page: 2 }), cashier.token);
+  const third = await get('/sales/mine' + qs({ ...scopeA(), page: 3 }), cashier.token);
+  assert.equal(first.length, 100);
+  assert.equal(first[0].id, newest.id);
+  assert.equal(second.length, 5);
+  assert.equal(third.length, 0);
+  assert.equal(new Set([...first, ...second].map(row => row.id)).size, 105);
+  await get('/sales/mine' + qs({ ...scopeA(), page: 0 }), cashier.token, 400);
+  // Another cashier's list is unaffected.
+  const other = await memberOfA('paging-other', ['Manage sales']);
+  assert.equal((await get('/sales/mine' + qs(scopeA()), other.token)).length, 0);
+});

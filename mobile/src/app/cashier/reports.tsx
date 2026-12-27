@@ -171,7 +171,6 @@ function ReportsContent() {
     from: shift(lagosToday(), -29), to: lagosToday(),
   }));
   const [selectedPreset, setSelectedPreset] = useState<QuickRange | null>('Last 30 days');
-  const [customApply, setCustomApply] = useState(0);
   const [report, setReport] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -219,8 +218,9 @@ function ReportsContent() {
       return;
     }
     setError('');
-    setAppliedCustom({ from: customFrom, to: customTo });
-    setCustomApply(value => value + 1);
+    // Applying the same dates again still refreshes; new dates reload on their own.
+    if (appliedCustom.from === customFrom && appliedCustom.to === customTo) void reload();
+    else setAppliedCustom({ from: customFrom, to: customTo });
   };
   const reload = useCallback(async (live: () => boolean = () => true) => {
     if (!scope) { setReport(null); return; }
@@ -244,7 +244,7 @@ function ReportsContent() {
     } catch (cause) {
       if (live()) { setReport(null); setError(cause instanceof Error ? cause.message : 'Cannot load analytics.'); }
     } finally { if (live()) setLoading(false); }
-  }, [scope, owner, reportBranchId, range.from, range.to, range.granularity, customApply, session]);
+  }, [scope, owner, reportBranchId, range.from, range.to, range.granularity, session]);
   useFocusEffect(useCallback(() => {
     let live = true;
     void reload(() => live);
