@@ -64,7 +64,7 @@ export default function OnboardingSubscriptionPage() {
   }, [refresh]);
 
   async function purchase(planCode: string) {
-    if (flight.current || !businessId || !billing?.configured || billing.pending) return;
+    if (flight.current || !businessId || !billing?.configured) return;
     flight.current = true;
     setBusy(true);
     setError("");
@@ -126,7 +126,7 @@ export default function OnboardingSubscriptionPage() {
           {billing.environment === "test" && <p className={styles.notice}>Sandbox checkout only. No real funds are charged.{billing.entitlementEnvironment === "live" ? " Test payments do not activate a production subscription." : ""}</p>}
           {billing.pending && <div className={styles.notice}>
             <strong>Payment awaiting verification: {billing.pending.planName}</strong>
-            <p>Resolve this payment before choosing another plan.</p>
+            <p>Verify it if you have paid. Choosing a different plan below replaces this unpaid invoice.</p>
             <button type="button" className={styles.secondary} disabled={busy} onClick={() => void verifyPending()}>Verify existing payment</button>
             {" "}<Link href="/settings?billing=return" className={styles.textLink}>Manage pending checkout</Link>
           </div>}
@@ -145,7 +145,7 @@ export default function OnboardingSubscriptionPage() {
                 <li><Check size={16} />Reports and gross profit</li>
                 <li><Check size={16} />Business data export</li>
               </ul>
-              <button type="button" className={styles.secondary} disabled={busy || !billing.configured || !!billing.pending} onClick={() => void purchase(plan.code)}>{busy ? "Please wait…" : !billing.configured ? "Coming soon" : "Choose " + (plan.tierName || plan.name)}</button>
+              <button type="button" className={styles.secondary} disabled={busy || !billing.configured} onClick={() => void purchase(plan.code)}>{busy ? "Please wait…" : !billing.configured ? "Coming soon" : "Choose " + (plan.tierName || plan.name)}</button>
             </article>)}
           </div>
           {!plans.length && <p className={styles.notice}>No plans are available for this billing period.</p>}

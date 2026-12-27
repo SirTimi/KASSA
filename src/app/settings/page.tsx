@@ -601,7 +601,7 @@ export default function SettingsPage() {
                             {["Sales & inventory", "Customer management", "Reports & analytics", "Offline sales", "Digital receipts", "Gross profit & data export"].map(feature =>
                               <li key={feature} className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />{feature}</li>)}
                           </ul>
-                          <button type="button" disabled={billingBusy || !billing.configured || !!billing.pending}
+                          <button type="button" disabled={billingBusy || !billing.configured}
                             onClick={() => void purchaseSubscription(plan.code)}
                             className="w-full rounded-lg bg-emerald-800 px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
                             {billing.subscription.status === "ACTIVE" ? "Renew with " : "Choose "}{plan.tierName || plan.name}
@@ -609,6 +609,11 @@ export default function SettingsPage() {
                         </div>)}
                     </div>
                     <p className="mt-4 text-xs text-gray-500">All plans include core features. Staff permissions apply.</p>
+                    <p className="mt-1 text-xs text-gray-500">
+                      A higher plan starts as soon as it is paid for, and unused time on your current plan is added to it as extra days.
+                      Renewals and lower plans begin when your current plan ends.
+                      {billing.pending ? " Choosing a different plan replaces your unpaid invoice." : ""}
+                    </p>
                   </> : <p className="mt-4 text-sm text-gray-600">Subscription plans are currently unavailable.</p>}
                 </section>}
                 <section className={cardClass}>

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 const { monnifyConfig, trustedMonnifyCheckout, verifyMonnifySignature, monnifyAmountKobo } = require('../src/subscription/monnify-gateway');
 const { SubscriptionService } = require('../src/subscription/subscription.service');
-const { businessEntitlement } = require('../src/subscription/subscription-access');
+const { businessEntitlement, subscriptionPeriod, tierRank } = require('../src/subscription/subscription-access');
 const { MonnifyWebhookController } = require('../src/subscription/monnify-webhook.controller');
 
 const reference = 'KSB-12345678-1234-4234-8234-123456789012';
@@ -21,7 +21,7 @@ async function sandbox(fn) {
 const reply = body => ({ ok: true, json: async () => ({ requestSuccessful: true, responseBody: body }) });
 function fixture(options = {}) {
   let charge = options.charge === false ? null : { id: 'invoice', reference, businessId: 'business', planCode: 'starter_monthly', planName: 'Starter', amountKobo: 200000, durationDays: 30, status: 'PENDING', currency: 'NGN', gatewayDomain: 'test', gatewayProvider: 'MONNIFY', gatewayReference: txRef, createdAt: new Date(Date.now() - 1000), ...options.charge };
-  const calls = { writes: 0, queries: [] };
+  const calls = { writes: 0, queries: [], replaced: [], statuses: [] };
   const prisma = {
     businessMembership: { findUnique: async () => ({ role: { name: options.staff ? 'Cashier' : 'Owner' } }) },
     user: { findUnique: async () => ({ email: 'owner@example.com', fullName: 'Owner' }) },
@@ -32,9 +32,15 @@ function fixture(options = {}) {
         if (where.status === 'SUCCEEDED') return null;
         return charge;
       },
+      findMany: async ({ where }) => { calls.queries.push(where); return options.running ?? []; },
       create: async ({ data }) => { charge = { ...data, id: 'invoice', status: 'PENDING', currency: 'NGN', createdAt: new Date() }; return charge; },
       update: async ({ data }) => { charge = { ...charge, ...data }; return charge; },
-      updateMany: async ({ where, data }) => { if (charge.status !== where.status) return { count: 0 }; calls.writes++; charge = { ...charge, ...data }; return { count: 1 }; },
+      updateMany: async ({ where, data }) => {
+        // Writes aimed at another invoice (an older plan being ended) are recorded separately.
+        if (where.id && where.id !== charge.id) { calls.replaced.push({ where, data }); return { count: 1 }; }
+        if (charge.status !== where.status) return { count: 0 };
+        calls.writes++; charge = { ...charge, ...data }; calls.statuses.push(charge.status); return { count: 1 };
+      },
     },
   };
   prisma.$transaction = async fn => fn(prisma);
@@ -124,4 +130,126 @@ test('production entitlements exclude test charges even during sandbox checkout'
     assert.equal(where.gatewayDomain, 'live'); return null;
   } } };
   assert.equal((await businessEntitlement(prisma, 'business')).tier, 'free');
+}));
+
+const DAY = 86400000;
+const at = days => new Date(Date.UTC(2027, 0, 1) + days * DAY);
+const paidPlan = (code, amountKobo, durationDays, startDay, endDay, id = code) =>
+  ({ id, planCode: code, amountKobo, durationDays, periodStart: at(startDay), periodEnd: at(endDay) });
+
+test('renewals and downgrades queue; an upgrade starts now and credits unused time', () => {
+  assert.ok(tierRank('business_annual') > tierRank('starter_annual'));
+  assert.equal(tierRank('monthly'), 0);
+  const now = at(65);
+  // Nothing running: starts when paid.
+  let period = subscriptionPeriod({ planCode: 'starter_monthly', amountKobo: 200000, durationDays: 30 }, [], now);
+  assert.equal(period.start.getTime(), now.getTime());
+  assert.equal(period.end.getTime(), now.getTime() + 30 * DAY);
+  // Renewal of the same tier queues after the current period.
+  const starter = paidPlan('starter_annual', 1920000, 365, 0, 365);
+  period = subscriptionPeriod({ planCode: 'starter_monthly', amountKobo: 200000, durationDays: 30 }, [starter], now);
+  assert.equal(period.start.getTime(), at(365).getTime());
+  assert.deepEqual(period.replaced, []);
+  // Downgrade queues behind the higher plan.
+  const business = paidPlan('business_monthly', 1000000, 30, 60, 90);
+  period = subscriptionPeriod({ planCode: 'starter_monthly', amountKobo: 200000, durationDays: 30 }, [business], now);
+  assert.equal(period.start.getTime(), at(90).getTime());
+  // Upgrade: Starter annual with 300 of 365 days unused, to Business annual.
+  // Unused value 1,920,000 x 300/365 buys 60 days at Business's daily price.
+  period = subscriptionPeriod({ planCode: 'business_annual', amountKobo: 9600000, durationDays: 365 }, [starter], now);
+  assert.equal(period.start.getTime(), now.getTime());
+  assert.equal(Math.round((period.end.getTime() - now.getTime()) / DAY), 365 + 60);
+  assert.deepEqual(period.replaced.map(item => item.id), ['starter_annual']);
+  // A lower plan that was queued for later is credited in full; an ended one is ignored.
+  const queued = paidPlan('starter_monthly', 200000, 30, 365, 395, 'queued');
+  const ended = paidPlan('starter_monthly', 200000, 30, 0, 30, 'ended');
+  period = subscriptionPeriod({ planCode: 'growth_monthly', amountKobo: 500000, durationDays: 30 }, [queued, ended], now);
+  assert.equal(Math.round((period.end.getTime() - now.getTime()) / DAY), 30 + 12);
+  assert.deepEqual(period.replaced.map(item => item.id), ['queued']);
+});
+
+test('a verified upgrade ends the lower plan at the moment of payment', async () => sandbox(async () => {
+  const running = [paidPlan('starter_monthly', 200000, 30, 0, 100000, 'old-starter')];
+  const f = fixture({ charge: { planCode: 'business_monthly', amountKobo: 1000000 }, running });
+  mockVerification({ amountPaid: 10000 });
+  const result = await f.service.verifyReference(reference);
+  assert.equal(result.status, 'SUCCEEDED');
+  assert.equal(f.calls.replaced.length, 1);
+  assert.equal(f.calls.replaced[0].where.id, 'old-starter');
+  assert.equal(f.calls.replaced[0].data.periodEnd.getTime(), f.charge().periodStart.getTime());
+  assert.ok(f.charge().periodEnd.getTime() - f.charge().periodStart.getTime() > 30 * DAY);
+}));
+
+const checkout = 'https://sandbox.sdk.monnify.com/checkout/ref';
+function mockGateway({ init = true, status = 'PENDING' } = {}) {
+  const seen = { init: 0, query: 0 };
+  global.fetch = async (url, opts) => {
+    if (url.endsWith('/auth/login')) return reply({ accessToken: 'token' });
+    if (url.includes('/transactions/query')) {
+      seen.query++;
+      return reply({ paymentReference: reference, transactionReference: txRef, currencyCode: 'NGN', paymentStatus: status, amountPaid: status === 'PAID' ? 2000 : 0 });
+    }
+    seen.init++;
+    if (!init) return { ok: false, json: async () => ({ requestSuccessful: false }) };
+    const input = JSON.parse(opts.body);
+    return reply({ paymentReference: input.paymentReference, transactionReference: txRef, checkoutUrl: checkout });
+  };
+  return seen;
+}
+
+test('an invoice whose checkout never started no longer locks the business out', async () => sandbox(async () => {
+  // Stranded: PENDING with no checkout link. Monnify is not asked about it.
+  const f = fixture({ charge: { checkoutUrl: null, gatewayReference: null } });
+  const seen = mockGateway();
+  const result = await f.service.initialize('owner', 'business', 'starter_monthly');
+  assert.equal(seen.query, 0);
+  assert.deepEqual(f.calls.statuses, ['SUPERSEDED']);
+  assert.equal(result.authorizationUrl, checkout);
+  assert.notEqual(result.reference, reference);
+  assert.equal(f.charge().status, 'PENDING');
+}));
+
+test('a failed checkout start releases its own invoice', async () => sandbox(async () => {
+  const f = fixture({ charge: false });
+  mockGateway({ init: false });
+  await assert.rejects(f.service.initialize('owner', 'business', 'starter_monthly'), { status: 502 });
+  assert.equal(f.charge().status, 'SUPERSEDED');
+  mockGateway();
+  assert.equal((await f.service.initialize('owner', 'business', 'starter_monthly')).authorizationUrl, checkout);
+}));
+
+test('switching plans replaces an unpaid invoice but never one that was paid', async () => sandbox(async () => {
+  const open = { checkoutUrl: checkout, gatewayReference: txRef };
+  // Same plan: the existing checkout is reused and nothing is created.
+  let f = fixture({ charge: open }); let seen = mockGateway();
+  assert.equal((await f.service.initialize('owner', 'business', 'starter_monthly')).reference, reference);
+  assert.equal(seen.init, 0);
+  // Different plan, old invoice unpaid: it is retired and a new checkout starts.
+  f = fixture({ charge: open }); seen = mockGateway({ status: 'PENDING' });
+  const switched = await f.service.initialize('owner', 'business', 'growth_monthly');
+  assert.equal(seen.query, 1);
+  assert.deepEqual(f.calls.statuses, ['SUPERSEDED']);
+  assert.notEqual(switched.reference, reference);
+  assert.equal(f.charge().planCode, 'growth_monthly');
+  // Different plan, but the old invoice was in fact paid: activate it and stop.
+  f = fixture({ charge: open }); seen = mockGateway({ status: 'PAID' });
+  await assert.rejects(f.service.initialize('owner', 'business', 'growth_monthly'), { status: 409 });
+  assert.equal(f.charge().status, 'SUCCEEDED');
+  assert.equal(seen.init, 0);
+  // Money partly received: needs a person, so nothing is replaced.
+  f = fixture({ charge: open }); seen = mockGateway({ status: 'PARTIALLY_PAID' });
+  await assert.rejects(f.service.initialize('owner', 'business', 'growth_monthly'), { status: 409 });
+  assert.equal(f.charge().status, 'PENDING');
+  assert.equal(seen.init, 0);
+}));
+
+test('a superseded invoice that is paid later still buys the subscription', async () => sandbox(async () => {
+  const f = fixture({ charge: { status: 'SUPERSEDED' } }); mockVerification();
+  const result = await f.service.verifyReference(reference);
+  assert.equal(result.status, 'SUCCEEDED');
+  assert.ok(f.charge().periodEnd > f.charge().periodStart);
+  // Other closed states are never reopened.
+  const closed = fixture({ charge: { status: 'FAILED' } }); mockVerification();
+  assert.equal((await closed.service.verifyReference(reference)).status, 'FAILED');
+  assert.equal(closed.calls.writes, 0);
 }));

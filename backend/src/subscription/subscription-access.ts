@@ -64,6 +64,53 @@ export function tierForPlan(code: string): SubscriptionTier {
   return LEGACY_PLAN_CODES.find(p => p === code) ?? 'free';
 }
 
+/** Higher number = higher tier. Legacy and unknown plans rank lowest. */
+export function tierRank(planCode: string): number {
+  const plan = SUBSCRIPTION_PLANS.find(p => p.code === planCode);
+  return plan ? PAID_TIERS.findIndex(tier => tier.code === plan.tier) + 1 : 0;
+}
+
+export type RunningCharge = {
+  id: string; planCode: string; amountKobo: number; durationDays: number;
+  periodStart: Date | null; periodEnd: Date | null;
+};
+
+/**
+ * Decide when a newly paid charge runs, given the business's paid periods
+ * that have not ended yet.
+ *
+ * - Renewal or downgrade (a same or higher tier is still paid for): the new
+ *   period queues after everything already paid for.
+ * - Upgrade (only lower tiers remain): the new plan starts at once. The
+ *   unused part of the lower plans is worth money, so it is converted into
+ *   extra days at the new plan's daily price, and those plans end now so the
+ *   same time is not counted twice.
+ */
+export function subscriptionPeriod(
+  charge: { planCode: string; amountKobo: number; durationDays: number },
+  running: RunningCharge[], paidAt: Date,
+): { start: Date; end: Date; replaced: RunningCharge[] } {
+  const DAY = 86_400_000;
+  const durationMs = charge.durationDays * DAY;
+  const live = running.filter(item => item.periodEnd !== null && item.periodEnd.getTime() > paidAt.getTime());
+  const rank = tierRank(charge.planCode);
+  if (!live.length || live.some(item => tierRank(item.planCode) >= rank)) {
+    const start = live.reduce((latest, item) => item.periodEnd! > latest ? item.periodEnd! : latest, paidAt);
+    return { start, end: new Date(start.getTime() + durationMs), replaced: [] };
+  }
+  let creditKobo = 0n;
+  for (const item of live) {
+    const end = item.periodEnd!.getTime();
+    const begin = item.periodStart ? item.periodStart.getTime() : end - item.durationDays * DAY;
+    const total = end - begin;
+    const unused = end - Math.max(begin, paidAt.getTime());
+    if (total > 0 && unused > 0) creditKobo += BigInt(item.amountKobo) * BigInt(unused) / BigInt(total);
+  }
+  const extraMs = charge.amountKobo > 0
+    ? Number(creditKobo * BigInt(durationMs) / BigInt(charge.amountKobo)) : 0;
+  return { start: paidAt, end: new Date(paidAt.getTime() + durationMs + extraMs), replaced: live };
+}
+
 export function featureGatesEnabled(): boolean {
   // Safe rollout: don't lock out existing production businesses on deployment.
   // Enable only after migration, subscriptions and account access are tested.
