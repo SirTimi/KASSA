@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import { getInventoryContext, type InventoryContext } from "@/lib/inventory-client";
+import { createScanGate, scanFeedback } from "@/lib/scan-gate";
 import { listCheckoutProducts } from "@/lib/sales-client";
 import {
   addScannedItem, findScannedProduct, readScopedCart, SCAN_CART_KEY, SALE_CART_KEY,
@@ -46,7 +47,9 @@ export default function ScanProductPage() {
   const cameraEpoch = useRef(0);
   const inFlight = useRef(false);
   const lastScan = useRef<{ code: string; time: number } | null>(null);
-  const lookupRef = useRef<(value: string) => void>(() => {});
+  const lookupRef = useRef<(value: string, fromCamera?: boolean) => void>(() => {});
+  // Camera scanning is continuous: a barcode left in view is counted once.
+  const [gate] = useState(() => createScanGate());
   const queryHandled = useRef(false);
 
   const stopCamera = useCallback(() => {
@@ -78,7 +81,7 @@ export default function ScanProductPage() {
     setCheckoutItems(Array.from(combined, ([productId, quantity]) => ({ productId, quantity })));
   }, []);
 
-  const lookUp = useCallback(async (raw: string) => {
+  const lookUp = useCallback(async (raw: string, fromCamera = false) => {
     const value = raw.trim();
     if (!value || !context || inFlight.current) return;
     if (value.length > 100) {
@@ -86,10 +89,14 @@ export default function ScanProductPage() {
       return;
     }
     const now = Date.now();
-    if (lastScan.current?.code === value && now - lastScan.current.time < 450) return;
-    lastScan.current = { code: value, time: now };
+    if (fromCamera) {
+      // The camera keeps running; the same barcode adds again only after it has left the frame.
+      if (!gate.accept(value, now)) return;
+    } else {
+      if (lastScan.current?.code === value && now - lastScan.current.time < 450) return;
+      lastScan.current = { code: value, time: now };
+    }
     inFlight.current = true;
-    stopCamera();
     setBusy(true);
     setError("");
     setNotice("");
@@ -105,15 +112,17 @@ export default function ScanProductPage() {
       refreshCheckout(context);
       setCode("");
       setNotice(product.name + " added to checkout.");
+      scanFeedback(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not add this product.");
+      scanFeedback(false);
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
-  }, [context, refreshCheckout, stopCamera]);
+  }, [context, refreshCheckout, gate]);
   useEffect(() => {
-    lookupRef.current = (value) => { void lookUp(value); };
+    lookupRef.current = (value, fromCamera) => { void lookUp(value, fromCamera); };
   }, [lookUp]);
 
   useEffect(() => {
@@ -270,12 +279,11 @@ export default function ScanProductPage() {
           },
         },
         video,
-        (result, _error, cameraControls) => {
+        (result) => {
           if (!result || generation !== cameraEpoch.current || inFlight.current) return;
           const scanned = result.getText().trim();
           if (!scanned) return;
-          cameraControls.stop();
-          lookupRef.current(scanned);
+          lookupRef.current(scanned, true);
         },
       );
       if (generation !== cameraEpoch.current) {
@@ -385,7 +393,7 @@ export default function ScanProductPage() {
                 )}
               </div>
               <p className="mt-3 text-center text-sm text-gray-200">
-                {cameraState === "scanning" ? "Hold the barcode inside the frame." : "Scan to add directly to checkout."}
+                {cameraState === "scanning" ? "Each item is added automatically. Keep scanning." : "Scan to add directly to checkout."}
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                 {cameraState === "idle" ? (

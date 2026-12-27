@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { useKassaSession } from '@/components/kassa-demo/api';
@@ -16,6 +16,10 @@ const icon = (name: IconName, size = 20, color: string = C.green) =>
 export default function ReviewSale() {
   const store = useKassaDemo();
   const router = useRouter();
+  // Opened from the scanner: going back returns to the camera, not the product list.
+  const { from } = useLocalSearchParams<{ from?: string }>();
+  const fromScan = from === 'scan';
+  const backRoute = fromScan ? '/cashier/scan-product' : '/cashier/new-sale';
   const { scope } = useKassaSession();
   // Hints only: the server refuses discounts without the permission or above the limit.
   const isOwner = scope?.myRole === 'Owner';
@@ -35,16 +39,18 @@ export default function ReviewSale() {
       <Text style={{ color: C.muted, fontSize: 13, marginTop: 5 }}>Reconnect to sync sales.</Text>
     </View>}
     <View style={s.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to product selection" onPress={() => router.replace('/cashier/new-sale')} style={s.back}>
+      <Pressable accessibilityRole="button" accessibilityLabel={fromScan ? 'Back to the scanner' : 'Back to product selection'} onPress={() => router.replace(backRoute)} style={s.back}>
         {icon({ ios: 'arrow.left', android: 'arrow_back', web: 'arrow_back' })}
       </Pressable>
-      <View><Text style={s.headerTitle}>New Sale</Text><Text style={s.headerCaption}>Select products & quantity</Text></View>
+      <View><Text style={s.headerTitle}>New Sale</Text><Text style={s.headerCaption}>{fromScan ? 'Review and complete customer purchase' : 'Select products & quantity'}</Text></View>
     </View>
 
     <CheckoutProgress stage={1}/>
-    <Pressable style={s.search} onPress={() => router.push('/cashier/new-sale')} accessibilityRole="button" accessibilityLabel="Find more products">
-      {icon({ ios: 'magnifyingglass', android: 'search', web: 'search' }, 17, C.muted)}
-      <Text style={s.searchText}>Search products or scan barcode</Text>
+    <Pressable style={s.search} onPress={() => router.replace(backRoute)} accessibilityRole="button"
+      accessibilityLabel={fromScan ? 'Scan more items' : 'Find more products'}>
+      {icon(fromScan ? { ios: 'barcode.viewfinder', android: 'barcode_scanner', web: 'barcode_scanner' }
+        : { ios: 'magnifyingglass', android: 'search', web: 'search' }, 17, C.muted)}
+      <Text style={s.searchText}>{fromScan ? 'Scan more items' : 'Search products or scan barcode'}</Text>
     </Pressable>
 
     <View style={[s.current, compact && s.currentCompact]}>
@@ -64,7 +70,7 @@ export default function ReviewSale() {
     </View>
 
     <View style={s.heading}><Text style={s.sectionTitle}>Products</Text><Text style={s.hint}>Adjust quantity</Text></View>
-    {selected.length === 0 && <View style={s.empty}><Text style={s.emptyText}>No items selected yet.</Text><Pressable onPress={() => router.replace('/cashier/new-sale')}><Text style={s.addText}>Browse products</Text></Pressable></View>}
+    {selected.length === 0 && <View style={s.empty}><Text style={s.emptyText}>No items selected yet.</Text><Pressable onPress={() => router.replace(backRoute)}><Text style={s.addText}>{fromScan ? 'Scan products' : 'Browse products'}</Text></Pressable></View>}
     {selected.map(({ item, line }) => (
       <View key={item.id} style={s.product}>
         <View style={s.imageBox}>{icon(item.category === 'Beverages'
@@ -81,6 +87,10 @@ export default function ReviewSale() {
           <Text style={s.qty}>{line.quantity}</Text>
           <Pressable disabled={line.quantity >= item.stock} accessibilityRole="button" accessibilityLabel={'Add one ' + item.name} onPress={() => store.add(item.id)} style={[s.plusButton, line.quantity >= item.stock && { opacity: 0.4 }]}>
             <Text style={s.plus}>+</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={'Remove ' + item.name + ' from the sale'}
+            disabled={!!store.pendingSale} onPress={() => store.remove(item.id)} style={s.removeButton}>
+            {icon({ ios: 'trash', android: 'delete', web: 'delete' }, 18, C.muted)}
           </Pressable>
         </View>
       </View>
@@ -143,6 +153,7 @@ export default function ReviewSale() {
 }
 
 const s = StyleSheet.create({
+  removeButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   discountPanel: { marginVertical: 10 },
   discountModes: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   discountMode: { flex: 1, padding: 10, alignItems: 'center', borderRadius: 8, borderWidth: 1, borderColor: C.border },

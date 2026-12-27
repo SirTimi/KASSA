@@ -132,3 +132,43 @@ test('transaction filters become the server query, in Lagos calendar days', () =
   // An unknown filter value is left out instead of being sent as-is.
   assert.equal(new URLSearchParams(salesPageQuery(scope, { period: 'All time', status: 'Weird', channel: 'Barter', search: 'x'.repeat(200) }, 1, now)).get('q').length, 80);
 });
+
+test('continuous scanning: a barcode left in view counts once, a deliberate re-scan counts again', () => {
+  const { createScanGate, scanKey, findScanned, SAME_CODE_GAP_MS } = load(base + 'scan-rules.ts');
+  const gate = createScanGate();
+  let now = 1_000_000;
+  assert.equal(gate.accept('6001234567890', now), true);
+  // The camera keeps reporting it several times a second while it stays in view.
+  for (let i = 0; i < 40; i++) { now += 250; assert.equal(gate.accept('6001234567890', now), false); }
+  // Taken away for longer than the gap, then shown again: a second unit.
+  now += SAME_CODE_GAP_MS + 1;
+  assert.equal(gate.accept('6001234567890', now), true);
+  // A different item straight after is accepted at once.
+  assert.equal(gate.accept('5449000000996', now + 50), true);
+  // Two barcodes in view together are each counted once, not alternately forever.
+  const pair = createScanGate();
+  const seen = [];
+  for (let i = 0; i < 20; i++) seen.push(pair.accept(i % 2 ? 'B' : 'A', 5000 + i * 100));
+  assert.equal(seen.filter(Boolean).length, 2);
+  // UPC-A read as EAN-13 with a leading zero is the same barcode.
+  assert.equal(scanKey(' 0123456789012 '), scanKey('123456789012'));
+  const upc = createScanGate();
+  assert.equal(upc.accept('123456789012', 0), true);
+  assert.equal(upc.accept('0123456789012', 200), false);
+  // After the catalogue is refreshed for a code, its next sighting goes through.
+  upc.forget('123456789012');
+  assert.equal(upc.accept('0123456789012', 400), true);
+  assert.equal(gate.accept('   ', now), false);
+
+  const catalog = [
+    { id: 'a', sku: 'HEINZ', barcode: '0123456789012' },
+    { id: 'b', sku: 'wipe-1', barcode: null },
+    { id: 'c', sku: 'DUP', barcode: '999' }, { id: 'd', sku: 'OTHER', barcode: '999' },
+  ];
+  assert.deepEqual(findScanned(catalog, '123456789012').map(item => item.id), ['a']);
+  assert.deepEqual(findScanned(catalog, 'heinz').map(item => item.id), ['a']);
+  assert.deepEqual(findScanned(catalog, 'WIPE-1').map(item => item.id), ['b']);
+  assert.equal(findScanned(catalog, '999').length, 2);
+  assert.equal(findScanned(catalog, 'nothing').length, 0);
+  assert.equal(findScanned(catalog, '').length, 0);
+});
