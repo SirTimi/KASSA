@@ -39,7 +39,7 @@ export default function SubscriptionSummary() {
   return <KScreen nav={false} showBrand loginSizedBrand>
     <View style={s.icon}><SymbolView name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }} size={30} tintColor={C.green}/></View>
     <Text style={s.title}>Your business is ready.</Text>
-    <Text style={s.description}>Here is the current subscription for your business. Your available features and capacity are determined by KASSA's server.</Text>
+    <Text style={s.description}>Here is the current subscription for your business. Your available features and capacity are determined by KASSA&apos;s server.</Text>
     {loading && <Text style={s.description}>Checking your plan…</Text>}
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {result && <KCard>

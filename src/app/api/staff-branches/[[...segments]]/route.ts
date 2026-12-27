@@ -14,7 +14,7 @@ function route(segments: string[], method: Method) {
     return joined;
   if (method === "PATCH" && ["members", "branches", "roles"].includes(segments[0]) &&
       segments.length === 2 && /^[a-f0-9-]{36}$/i.test(segments[1])) return joined;
-  if (method === "DELETE" && ["roles", "members"].includes(segments[0]) &&
+  if (method === "DELETE" && ["roles", "members", "setup-drafts"].includes(segments[0]) &&
       segments.length === 2 && /^[a-f0-9-]{36}$/i.test(segments[1])) return joined;
   if (method === "POST" && segments[0] === "invitations" &&
       segments[2] === "revoke" && segments.length === 3 &&

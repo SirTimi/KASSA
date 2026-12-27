@@ -28,7 +28,9 @@ import { ExpensesModule } from './expenses/expenses.module';
     InventoryModule,
     SalesModule,
     SubscriptionModule,
-    PaystackModule,
+    // The Paystack test-mode checkout is not used by the web or mobile app.
+    // Its routes (including a public webhook) stay closed unless switched on.
+    ...(process.env.KASSA_PAYSTACK_ENABLED === 'true' ? [PaystackModule] : []),
     CustomersModule,
     StaffBranchesModule,
     ReportsModule,

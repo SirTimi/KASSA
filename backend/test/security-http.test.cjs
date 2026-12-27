@@ -963,3 +963,26 @@ test('with verification on, sign-up answers the same for new and taken emails an
   // With verification off the route is closed and sign-up behaves as it always has.
   await verify({ email: fresh, password, code: '123456' }, 403);
 });
+
+test('people listed during setup are shown to the owner and can be cleared; unused Paystack routes are closed', async () => {
+  const user = await prisma.user.create({ data: { email: 'owner-h-' + suffix + '@example.com', fullName: 'Owner H', passwordHash: 'x' } });
+  const token = tokenFor(user.id);
+  const business = await post('/businesses/onboarding', token, {
+    businessName: 'Test H ' + suffix, branches: [{ name: 'Main' }], payoutSchedule: 'weekly',
+    staff: [{ fullName: 'Bola Till', role: 'Cashier', phone: '08030000000' }, { fullName: 'Chidi Store', role: 'Inventory Manager' }],
+  });
+  const summary = await get('/staff-branches/summary' + qs({ businessId: business.id }), token);
+  assert.deepEqual(summary.setupDrafts.map(row => [row.fullName, row.roleName, row.phone]), [['Bola Till', 'Cashier', '08030000000'], ['Chidi Store', 'Inventory Manager', null]]);
+  // Another business cannot read or clear them.
+  await del('/staff-branches/setup-drafts/' + summary.setupDrafts[0].id, b.accessToken, { businessId: business.id }, 403);
+  await del('/staff-branches/setup-drafts/' + summary.setupDrafts[0].id, b.accessToken, { businessId: businessB.id }, 404);
+  await del('/staff-branches/setup-drafts/' + summary.setupDrafts[0].id, token, { businessId: business.id });
+  await del('/staff-branches/setup-drafts/' + summary.setupDrafts[0].id, token, { businessId: business.id }, 404);
+  assert.deepEqual((await get('/staff-branches/summary' + qs({ businessId: business.id }), token)).setupDrafts.map(row => row.fullName), ['Chidi Store']);
+  // A payout schedule from an older app is accepted but no longer stored as if it did something.
+  assert.equal((await prisma.business.findUnique({ where: { id: business.id } })).payoutSchedule, 'DAILY');
+
+  // The legacy Paystack checkout is not mounted unless switched on.
+  await post('/payments/paystack/initialize', token, { saleId: saleB.id, email: 'x@example.com' }, 404);
+  await post('/payments/paystack/webhook', null, { event: 'charge.success' }, 404);
+});
