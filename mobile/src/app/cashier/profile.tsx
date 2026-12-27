@@ -5,7 +5,7 @@ import { SymbolView } from 'expo-symbols';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { useKassaSession, type CheckoutSale } from '@/components/kassa-demo/api';
 import { canAccess } from '@/components/kassa-demo/access';
-import { getOfflineSales } from '@/components/kassa-demo/offline-cash';
+import { getOfflineSales, stillOnDevice } from '@/components/kassa-demo/offline-cash';
 import { C, naira } from '@/components/kassa-demo/theme';
 import { KScreen } from '@/components/kassa-demo/ui';
 import { openLegalPage } from '@/components/kassa-demo/legal';
@@ -91,7 +91,7 @@ function ProfileContent() {
           businessId: session.scope.businessId,
           branchId: session.scope.branchId,
         });
-        const unsynced = local.filter(sale => sale.status !== 'SYNCED');
+        const unsynced = local.filter(sale => stillOnDevice(sale.status));
         if (unsynced.length) {
           warning = unsynced.length + ' offline cash sale(s) are NOT synced. They remain on this phone. ' +
             'Sign in again with the same account to recover them. Do not uninstall or clear app data.';

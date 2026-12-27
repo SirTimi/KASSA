@@ -62,7 +62,8 @@ export default function OfflineSales() {
       if (!scope || !active) return;
       try {
         const records = await getOfflineSales(scope);
-        if (!active || !records.some(item => item.status === 'QUEUED')) return;
+        // Held sales are asked about again so this phone learns the owner's decision.
+        if (!active || !records.some(item => item.status === 'QUEUED' || item.status === 'HELD')) return;
         const result = await syncOfflineCash(scope, session.request);
         if (!active) return;
         if (result.synced) {
@@ -156,8 +157,8 @@ export default function OfflineSales() {
         } catch { /* The queue still has server-confirmed results. */ }
       }
       await load();
-      setNotice(result.synced + ' synced, ' + result.review +
-        ' need reconciliation, ' + result.remaining + ' unsynced.');
+      setNotice(result.synced + ' synced, ' + result.held + ' with the owner for review, ' + result.review +
+        ' need attention, ' + result.remaining + ' still on this phone.');
       if (result.remaining && !result.synced) setError('Some sales remain on this phone. Check internet and review the queue.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Sync failed. No records were deleted.');
@@ -210,7 +211,7 @@ export default function OfflineSales() {
     </View>
     {reviews.length > 0 && <Pressable accessibilityRole="button" style={s.review}
       onPress={() => Alert.alert('Owner reconciliation needed',
-        'These payments were already collected. Review inventory or price conflicts with your manager before retrying.', [
+        'These payments were already collected but could not be uploaded or were rejected by the owner. Check each one with the owner before retrying.', [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Retry reviewed sales', onPress: () => { void sync(true); } },
         ])}><Text style={s.reviewText}>{reviews.length} sale(s) need reconciliation</Text></Pressable>}
@@ -280,7 +281,7 @@ export default function OfflineSales() {
       accessibilityRole="button" accessibilityLabel={'View local receipt ' + item.id.slice(0, 8)}
       onPress={() => router.push({ pathname: '/cashier/offline-receipt', params: { id: item.id } })}>
       <View style={{ flex: 1 }}><Text style={s.name}>#{item.id.slice(0, 8).toUpperCase()}</Text>
-        <Text style={s.info}>{new Date(item.recordedAt).toLocaleString('en-NG')} · {item.channel} · {item.status}</Text>
+        <Text style={s.info}>{new Date(item.recordedAt).toLocaleString('en-NG')} · {item.channel} · {item.status === 'HELD' ? 'WITH OWNER FOR REVIEW' : item.status}</Text>
         {!!item.customerName && <Text style={s.info}>Customer: {item.customerName}</Text>}
         {item.error ? <Text style={s.error}>{item.error}</Text> : null}
         <Text style={s.scanEntryText}>View receipt</Text></View>

@@ -95,7 +95,7 @@ function validSale(value: unknown, scope: OfflineWorkspace): value is OfflineSal
     sale.userId !== scope.userId || sale.businessId !== scope.businessId ||
     sale.branchId !== scope.branchId ||
     typeof sale.recordedAt !== "string" || !Number.isFinite(Date.parse(sale.recordedAt)) ||
-    !["pending", "syncing", "needs_attention"].includes(String(sale.status)) ||
+    !["pending", "syncing", "needs_attention", "in_review"].includes(String(sale.status)) ||
     typeof sale.total !== "string" ||
     !Array.isArray(sale.lines) || !sale.lines.length || sale.lines.length > 50) return false;
 

@@ -277,8 +277,16 @@ test('discounts need the permission and stay within the owner-set limit', async 
   // The same rule applies to sales synchronized from an offline device.
   const offline = discountAmount => ({ ...scopeA(), expectedUserId: plain.user.id, clientRequestId: randomUUID(), recordedAt: new Date().toISOString(), cashReceived: true, discountAmount, items: [{ productId: productA.id, quantity: 1, unitPrice: '1000.00' }] });
   const before = await stockA();
-  await post('/sales/offline-sync', plain.token, offline('50.00'), 403);
-  await post('/sales/offline-sync', trusted.token, { ...offline('300.00'), expectedUserId: trusted.user.id }, 403);
+  // Offline the cash is already collected, so a discount outside the rules is
+  // held for the owner rather than refused; it is not booked and takes no stock.
+  const heldStock = await stockA();
+  const unpermitted = await post('/sales/offline-sync', plain.token, offline('50.00'));
+  assert.equal(unpermitted.status, 'NEEDS_REVIEW');
+  assert.deepEqual(unpermitted.review.reasons.map(reason => reason.code), ['DISCOUNT_NOT_PERMITTED']);
+  const aboveLimit = await post('/sales/offline-sync', trusted.token, { ...offline('300.00'), expectedUserId: trusted.user.id });
+  assert.equal(aboveLimit.status, 'NEEDS_REVIEW');
+  assert.deepEqual(aboveLimit.review.reasons.map(reason => reason.code), ['DISCOUNT_ABOVE_LIMIT']);
+  assert.equal(await stockA(), heldStock);
   assert.equal(await stockA(), before);
   assert.equal(Number((await post('/sales/offline-sync', trusted.token, { ...offline('250.00'), expectedUserId: trusted.user.id })).total), 750);
   assert.equal(await stockA(), before - 1);
@@ -426,4 +434,151 @@ test('billing: unfinished invoices never lock a business out and upgrades start 
     global.fetch = realFetch;
     for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
   }
+});
+
+const lagosToday = () => new Date(Date.now() + 3600000).toISOString().slice(0, 10);
+const reportA = async owner => get('/reports/summary?' + new URLSearchParams({ businessId: businessA.id, from: lagosToday(), to: lagosToday(), granularity: 'day' }), owner);
+const offline = (token, userId, items, extra = {}, status = 201) => post('/sales/offline-sync', token, {
+  ...scopeA(), clientRequestId: randomUUID(), expectedUserId: userId,
+  recordedAt: new Date(Date.now() - 60000).toISOString(), cashReceived: true, items, ...extra,
+}, status);
+
+test('offline sales that do not match are held: the owner approves at the price collected or rejects', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const cashier = await memberOfA('offline-cashier', ['Manage sales']);
+  const viewer = await memberOfA('offline-viewer', ['View transactions']);
+  const startStock = await stockA();
+  const before = await reportA(owner);
+
+  // 1. Sold offline at 900 while the catalogue says 1000: held, not rejected.
+  const body = { ...scopeA(), clientRequestId: randomUUID(), expectedUserId: cashier.user.id,
+    recordedAt: new Date(Date.now() - 60000).toISOString(), cashReceived: true,
+    items: [{ productId: productA.id, quantity: 2, unitPrice: '900.00' }] };
+  const held = await post('/sales/offline-sync', cashier.token, body);
+  assert.equal(held.status, 'NEEDS_REVIEW');
+  assert.equal(held.payments[0].status, 'PENDING');
+  assert.deepEqual(held.review.reasons.map(reason => reason.code), ['OFFLINE_PRICE_CHANGED']);
+  assert.equal(Number(held.total), 1800);
+  assert.equal(await stockA(), startStock);
+  assert.equal(await prisma.stockMovement.count({ where: { reference: held.reference } }), 0);
+
+  // Nothing counts as revenue while it waits.
+  const waiting = await reportA(owner);
+  assert.equal(waiting.summary.paidSales, before.summary.paidSales);
+  assert.equal(waiting.summary.paidTransactions, before.summary.paidTransactions);
+  assert.equal(waiting.summary.pendingTransactions, before.summary.pendingTransactions + 1);
+
+  // The queue is visible to people who may view transactions; only the owner decides.
+  await get('/sales/review-queue' + qs(scopeA()), cashier.token, 403);
+  await get('/sales/review-queue' + qs(scopeA()), b.accessToken, 403);
+  const queue = await get('/sales/review-queue' + qs(scopeA()), viewer.token);
+  assert.equal(queue.filter(row => row.id === held.id).length, 1);
+  assert.equal(queue.find(row => row.id === held.id).review.reasons.length, 1);
+  await post('/sales/' + held.id + '/review', cashier.token, { decision: 'APPROVE' }, 403);
+  await post('/sales/' + held.id + '/review', viewer.token, { decision: 'APPROVE' }, 403);
+  await post('/sales/' + held.id + '/review', b.accessToken, { decision: 'APPROVE' }, 403);
+  await post('/sales/' + held.id + '/review', owner, { decision: 'MAYBE' }, 400);
+  // A held sale cannot be pushed through the normal payment, cancel or refund routes.
+  await post('/sales/' + held.id + '/confirm-cash', cashier.token, { cashReceived: true }, 409);
+  await post('/sales/' + held.id + '/cancel', cashier.token, {}, 409);
+  await post('/sales/' + held.id + '/refund', owner, { reason: 'test', restock: true }, 409);
+  assert.equal((await get('/sales/' + held.id, owner)).status, 'NEEDS_REVIEW');
+
+  const approved = await post('/sales/' + held.id + '/review', owner, { decision: 'APPROVE', note: 'Promo price agreed' });
+  assert.equal(approved.status, 'PAID');
+  assert.equal(approved.payments[0].status, 'SUCCEEDED');
+  assert.equal(Number(approved.total), 1800);
+  assert.equal(Number(approved.items[0].unitPrice), 900);
+  assert.equal(approved.review, null);
+  assert.equal(await stockA(), startStock - 2);
+  // Repeating the decision changes nothing; the opposite decision is refused.
+  assert.equal((await post('/sales/' + held.id + '/review', owner, { decision: 'APPROVE' })).status, 'PAID');
+  await post('/sales/' + held.id + '/review', owner, { decision: 'REJECT' }, 409);
+  assert.equal(await stockA(), startStock - 2);
+  assert.equal(await prisma.stockMovement.count({ where: { reference: held.reference, reason: 'SALE', delta: -2 } }), 1);
+  // The device retrying the upload gets the same sale back, now paid.
+  const retried = await post('/sales/offline-sync', cashier.token, body);
+  assert.equal(retried.id, held.id);
+  assert.equal(retried.status, 'PAID');
+  assert.equal(await stockA(), startStock - 2);
+
+  const after = await reportA(owner);
+  assert.equal(Number(after.summary.paidSales) - Number(before.summary.paidSales), 1800);
+  assert.equal(after.summary.paidTransactions, before.summary.paidTransactions + 1);
+  const units = report => report.products.find(row => row.id === productA.id)?.unitsSold ?? 0;
+  assert.equal(units(after) - units(before), 2);
+
+  // 2. A rejected sale is cancelled: no stock, no revenue, and it stays rejected.
+  const second = { ...body, clientRequestId: randomUUID(), items: [{ productId: productA.id, quantity: 1, unitPrice: '1.00' }] };
+  const doubtful = await post('/sales/offline-sync', cashier.token, second);
+  assert.equal(doubtful.status, 'NEEDS_REVIEW');
+  const rejected = await post('/sales/' + doubtful.id + '/review', owner, { decision: 'REJECT', note: 'Price not agreed' });
+  assert.equal(rejected.status, 'CANCELLED');
+  assert.equal(rejected.payments[0].status, 'CANCELLED');
+  await post('/sales/' + doubtful.id + '/review', owner, { decision: 'APPROVE' }, 409);
+  assert.equal((await post('/sales/offline-sync', cashier.token, second)).status, 'CANCELLED');
+  assert.equal(await stockA(), startStock - 2);
+  assert.equal((await reportA(owner)).summary.paidSales, after.summary.paidSales);
+  const rejection = await prisma.paymentEvent.findFirst({ where: { paymentId: rejected.payments[0].id, eventType: 'offline.sale.review.rejected' } });
+  assert.equal(rejection.payload.note, 'Price not agreed');
+
+  // 3. More sold offline than stock on record: approval takes what exists and
+  // a later refund returns only that, so stock is never invented.
+  const left = await stockA();
+  const oversold = await offline(cashier.token, cashier.user.id, [{ productId: productA.id, quantity: left + 5, unitPrice: '1000.00' }]);
+  assert.deepEqual(oversold.review.reasons.map(reason => reason.code), ['OFFLINE_STOCK_CONFLICT']);
+  assert.equal(await stockA(), left);
+  const booked = await post('/sales/' + oversold.id + '/review', owner, { decision: 'APPROVE' });
+  assert.equal(booked.status, 'PAID');
+  assert.equal(await stockA(), 0);
+  const approval = await prisma.paymentEvent.findFirst({ where: { paymentId: booked.payments[0].id, eventType: 'offline.sale.review.approved' } });
+  assert.deepEqual(approval.payload.stockShortfall.map(row => [row.productId, row.missing]), [[productA.id, 5]]);
+  assert.equal((await post('/sales/' + oversold.id + '/refund', owner, { reason: 'Stock count was wrong', restock: true })).status, 'REFUNDED');
+  assert.equal(await stockA(), left);
+
+  // 4. A sale uploaded long after it was made is held too, and one that matches is still booked at once.
+  const old = await offline(cashier.token, cashier.user.id, [{ productId: productA.id, quantity: 1, unitPrice: '1000.00' }],
+    { recordedAt: new Date(Date.now() - 40 * 86400000).toISOString() });
+  assert.deepEqual(old.review.reasons.map(reason => reason.code), ['OFFLINE_SALE_TOO_OLD']);
+  const clean = await offline(cashier.token, cashier.user.id, [{ productId: productA.id, quantity: 1, unitPrice: '1000.00' }]);
+  assert.equal(clean.status, 'PAID');
+  assert.equal(clean.review, null);
+  assert.equal(await stockA(), left - 1);
+});
+
+test('an owner cannot delete their account while staff or open invitations remain', async () => {
+  const email = 'owner-c-' + suffix + '@example.com';
+  // Created directly so this test does not use up the sign-up rate limit.
+  const { hash } = require('bcryptjs');
+  const ownerC = await prisma.user.create({ data: { email, fullName: 'owner-c', passwordHash: await hash(password, 4) } });
+  const c = { accessToken: tokenFor(ownerC.id) };
+  const businessC = await post('/businesses/onboarding', c.accessToken, { businessName: 'Test C ' + suffix, branches: [{ name: 'Main' }] });
+  const branchC = businessC.branches[0];
+  const role = await prisma.businessRole.create({ data: { businessId: businessC.id, name: 'Till', permissions: ['Manage sales'] } });
+  const closing = { password, confirmation: 'DELETE ACCOUNT' };
+
+  const invitation = await prisma.staffInvitation.create({ data: {
+    businessId: businessC.id, roleId: role.id, branchId: branchC.id, email: 'invitee-' + suffix + '@example.com',
+    fullName: 'Invitee', tokenHash: createHash('sha256').update(randomUUID()).digest('hex'),
+    expiresAt: new Date(Date.now() + 86400000) } });
+  const hire = await prisma.user.create({ data: { email: 'hire-' + suffix + '@example.com', fullName: 'Hire', passwordHash: 'x' } });
+  const membership = await prisma.businessMembership.create({ data: { businessId: businessC.id, userId: hire.id, roleId: role.id, branchId: branchC.id } });
+
+  const both = await del('/auth/me', c.accessToken, closing, 409);
+  assert.match(both.message, /1 staff member and 1 pending invitation/);
+  assert.match(both.message, /Test C/);
+  await post('/staff-branches/invitations/' + invitation.id + '/revoke', c.accessToken, { businessId: businessC.id });
+  const staffOnly = await del('/auth/me', c.accessToken, closing, 409);
+  assert.match(staffOnly.message, /1 staff member\./);
+  // Still signed in and still the owner: nothing was half-deleted.
+  assert.equal((await get('/auth/me', c.accessToken)).email, email);
+
+  await del('/staff-branches/members/' + membership.id, c.accessToken, { businessId: businessC.id });
+  // A former staff member who closed their own login cannot sign in and does not block.
+  const gone = await prisma.user.create({ data: { email: 'deleted_' + randomUUID() + '@accounts.invalid', fullName: 'Deleted Kassa user', passwordHash: 'x' } });
+  await prisma.businessMembership.create({ data: { businessId: businessC.id, userId: gone.id, roleId: role.id, branchId: branchC.id } });
+  const closed = await del('/auth/me', c.accessToken, closing);
+  assert.equal(closed.closed, true);
+  await get('/auth/me', c.accessToken, 401);
 });

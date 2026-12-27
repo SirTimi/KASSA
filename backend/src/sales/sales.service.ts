@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { saleDiscountKobo } from './sale-discount';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
-import { CancelSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ReviewOfflineSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 
 function toKobo(value: string): bigint {
   if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(value)) throw new BadRequestException('Invalid product price');
@@ -18,6 +18,10 @@ function money(value: bigint): string {
 // An offline sale keeps the time the cashier recorded it. Without a limit a
 // sale could be dated into any past period, so anything older is refused.
 const OFFLINE_MAX_AGE_DAYS = 30;
+const HELD_EVENT = 'offline.sale.held.for.review';
+type ReviewReason = { code: string; message: string; productId?: string };
+// Signals that stock moved between the check and the deduction; the caller retries.
+class OfflineSyncRetry extends Error {}
 type DiscountStore = Pick<PrismaService, 'businessMembership'>;
 
 @Injectable()
@@ -405,7 +409,7 @@ export class SalesService {
     } else {
       await this.checkAccess(userId, sale.businessId, sale.branchId, 'View transactions');
     }
-    return this.serialize(sale);
+    return this.withReview(sale);
   }
 
   async getDispute(userId: string, id: string) {
@@ -514,18 +518,31 @@ export class SalesService {
       });
       if (reversed.count !== 1) throw new ConflictException('Payment was already processed');
       if (dto.restock) {
+        // An offline sale the owner approved may have taken less stock than was
+        // sold (stock never goes below zero). Return only what was taken.
+        const approval = await tx.paymentEvent.findUnique({
+          where: { paymentId_providerEventId: { paymentId: payment.id, providerEventId: 'offline-review-' + sale.id } },
+          select: { payload: true },
+        });
+        const shortfall = approval?.payload && typeof approval.payload === 'object' && !Array.isArray(approval.payload)
+          ? (approval.payload as { stockShortfall?: unknown }).stockShortfall : null;
+        const neverTaken = new Map<string, number>(Array.isArray(shortfall)
+          ? (shortfall as { productId: string; missing: number }[]).map((row) => [row.productId, Number(row.missing) || 0])
+          : []);
         for (const item of [...sale.items].sort((a, b) => a.productId.localeCompare(b.productId))) {
+          const quantity = item.quantity - (neverTaken.get(item.productId) ?? 0);
+          if (quantity <= 0) continue;
           const restored = await tx.stockBalance.updateMany({
             where: { productId: item.productId, branchId: sale.branchId },
-            data: { quantity: { increment: item.quantity } },
+            data: { quantity: { increment: quantity } },
           });
           if (restored.count !== 1) {
             await tx.stockBalance.create({
-              data: { productId: item.productId, branchId: sale.branchId, quantity: item.quantity },
+              data: { productId: item.productId, branchId: sale.branchId, quantity },
             });
           }
           await tx.stockMovement.create({
-            data: { productId: item.productId, branchId: sale.branchId, delta: item.quantity,
+            data: { productId: item.productId, branchId: sale.branchId, delta: quantity,
               reason: 'SALE_REVERSAL', reference: sale.reference, note: 'Refund: ' + reason },
           });
         }
@@ -699,23 +716,22 @@ export class SalesService {
       recordedAt.getTime() < 0) {
       throw new BadRequestException('Offline sale date is invalid or in the future');
     }
-    if (recordedAt.getTime() < Date.now() - OFFLINE_MAX_AGE_DAYS * 86_400_000) {
-      throw new ConflictException({
-        code: 'OFFLINE_SALE_TOO_OLD',
-        message: 'This offline sale is more than ' + OFFLINE_MAX_AGE_DAYS +
-          ' days old and cannot be synchronized. The business owner must review it.',
-      });
-    }
+    // A sale older than the limit is not booked automatically. It is held for
+    // the owner instead of being left on the device with no way forward.
+    const tooOld = recordedAt.getTime() < Date.now() - OFFLINE_MAX_AGE_DAYS * 86_400_000;
     const ids = dto.items.map((item) => item.productId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Duplicate product in offline sale');
 
     const reference = 'KSO-' + dto.clientRequestId.replace(/-/g, '');
+    // The same device ID must always describe the same sale. Whatever state the
+    // saved sale is in now (paid, held, rejected, refunded) is returned as-is,
+    // so a retry never creates a second sale.
     const verifyExisting = (saved: Awaited<ReturnType<SalesService['getOfflineExisting']>>) => {
       if (!saved) return null;
       if (saved.businessId !== dto.businessId || saved.branchId !== dto.branchId ||
-        saved.cashierId !== userId || saved.status !== 'PAID' || saved.createdAt.getTime() !== recordedAt.getTime() ||
+        saved.cashierId !== userId || saved.createdAt.getTime() !== recordedAt.getTime() ||
         saved.payments.length !== 1 || saved.payments[0].channel !== channel ||
-        saved.payments[0].status !== 'SUCCEEDED' || saved.payments[0].provider !== provider ||
+        saved.payments[0].provider !== provider ||
         (saved.customerNameSnapshot ?? null) !== customerName ||
          toKobo(saved.discount.toString()) !== saleDiscountKobo(toKobo(saved.subtotal.toString()), dto.discountAmount) ||
         saved.items.length !== dto.items.length ||
@@ -727,45 +743,60 @@ export class SalesService {
           message: 'This offline transaction ID is already associated with different sale details',
         });
       }
-      return this.serialize(saved);
+      return saved;
     };
 
     const previous = verifyExisting(await this.getOfflineExisting(reference));
-    if (previous) return previous;
+    if (previous) return this.withReview(previous);
 
     // Concurrent devices use conditional stock updates in a SERIALIZABLE
-    // transaction. The losing transaction must stay in local review state.
+    // transaction. A sale that matches the live catalogue is booked as paid.
+    // One that does not (price, stock, product, discount or age) is saved as
+    // NEEDS_REVIEW: no stock moves and no revenue counts until the owner decides.
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        return await this.prisma.$transaction(async (tx) => {
+        const saved = await this.prisma.$transaction(async (tx) => {
           const duplicate = await tx.sale.findUnique({ where: { reference }, include: this.include });
           const repeated = verifyExisting(duplicate);
           if (repeated) return repeated;
 
           const products = await tx.product.findMany({
-            where: { businessId: dto.businessId, id: { in: ids }, archivedAt: null },
-            select: { id: true, name: true, sellingPrice: true, costPrice: true },
+            where: { businessId: dto.businessId, id: { in: ids } },
+            select: { id: true, name: true, sellingPrice: true, costPrice: true, archivedAt: true },
           });
           if (products.length !== ids.length) {
             throw new ConflictException({
               code: 'OFFLINE_PRODUCT_UNAVAILABLE',
-              message: 'A product is archived or unavailable. This cash sale needs owner review.',
+              message: 'A product in this sale does not exist in this business.',
+            });
+          }
+          const reasons: ReviewReason[] = [];
+          if (tooOld) {
+            reasons.push({
+              code: 'OFFLINE_SALE_TOO_OLD',
+              message: 'This sale was recorded more than ' + OFFLINE_MAX_AGE_DAYS + ' days before it was uploaded.',
             });
           }
           const productMap = new Map(products.map((p) => [p.id, p]));
           const lines = dto.items.map((item) => {
             const product = productMap.get(item.productId);
             if (!product) throw new ConflictException('Offline product no longer exists');
-            if (item.unitPrice !== money(toKobo(product.sellingPrice.toString()))) {
-              throw new ConflictException({
-                code: 'OFFLINE_PRICE_CHANGED',
-                message: 'The saved offline price differs from the current catalogue for ' + product.name +
-                  '. Review the received cash before reconciliation.',
-                productId: item.productId,
-              });
-            }
             const unitKobo = toKobo(item.unitPrice);
             if (unitKobo <= 0n) throw new BadRequestException('Offline price must be positive');
+            if (product.archivedAt) {
+              reasons.push({
+                code: 'OFFLINE_PRODUCT_UNAVAILABLE', productId: item.productId,
+                message: product.name + ' was archived before this sale was uploaded.',
+              });
+            }
+            const cataloguePrice = money(toKobo(product.sellingPrice.toString()));
+            if (item.unitPrice !== cataloguePrice) {
+              reasons.push({
+                code: 'OFFLINE_PRICE_CHANGED', productId: item.productId,
+                message: product.name + ' was sold offline at NGN ' + item.unitPrice +
+                  '; the catalogue price is now NGN ' + cataloguePrice + '.',
+              });
+            }
             return {
               productId: item.productId, productNameSnapshot: product.name,
               quantity: item.quantity, unitPrice: item.unitPrice, unitCostSnapshot: product.costPrice,
@@ -777,30 +808,51 @@ export class SalesService {
             throw new BadRequestException('Offline sale total outside supported range');
 
           const discountKobo = saleDiscountKobo(sumKobo, dto.discountAmount);
-          await this.requireDiscountAllowed(tx, userId, dto.businessId, sumKobo, discountKobo);
-          for (const line of [...lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
-            const stock = await tx.stockBalance.updateMany({
-              where: {
-                productId: line.productId, branchId: dto.branchId,
-                quantity: { gte: line.quantity },
-              },
-              data: { quantity: { decrement: line.quantity } },
-            });
-            if (stock.count !== 1) {
-              throw new ConflictException({
-                code: 'OFFLINE_STOCK_CONFLICT',
-                message: 'Cloud stock is insufficient for ' + line.productNameSnapshot +
-                  '. Cash was collected offline; owner reconciliation is required.',
-                productId: line.productId,
+          try {
+            await this.requireDiscountAllowed(tx, userId, dto.businessId, sumKobo, discountKobo);
+          } catch (cause: unknown) {
+            const body = cause instanceof ForbiddenException ? cause.getResponse() : null;
+            const detail = body && typeof body === 'object' ? body as { code?: unknown; message?: unknown } : null;
+            if (detail?.code !== 'DISCOUNT_NOT_PERMITTED' && detail?.code !== 'DISCOUNT_ABOVE_LIMIT') throw cause;
+            reasons.push({ code: detail.code, message: String(detail.message) });
+          }
+
+          const balances = await tx.stockBalance.findMany({
+            where: { branchId: dto.branchId, productId: { in: ids } },
+            select: { productId: true, quantity: true },
+          });
+          const onHand = new Map(balances.map((balance) => [balance.productId, balance.quantity]));
+          for (const line of lines) {
+            const available = onHand.get(line.productId) ?? 0;
+            if (available < line.quantity) {
+              reasons.push({
+                code: 'OFFLINE_STOCK_CONFLICT', productId: line.productId,
+                message: line.quantity + ' of ' + line.productNameSnapshot +
+                  ' were sold offline, but stock on record is ' + available + '.',
               });
             }
           }
 
           const total = money(sumKobo - discountKobo);
+          const held = reasons.length > 0;
+          if (!held) {
+            for (const line of [...lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
+              const stock = await tx.stockBalance.updateMany({
+                where: {
+                  productId: line.productId, branchId: dto.branchId,
+                  quantity: { gte: line.quantity },
+                },
+                data: { quantity: { decrement: line.quantity } },
+              });
+              if (stock.count !== 1) throw new OfflineSyncRetry();
+            }
+          }
+
           const sale = await tx.sale.create({
             data: {
               reference, businessId: dto.businessId, branchId: dto.branchId,
-              cashierId: userId, customerNameSnapshot: customerName, status: 'PAID',
+              cashierId: userId, customerNameSnapshot: customerName,
+              status: held ? 'NEEDS_REVIEW' : 'PAID',
               createdAt: recordedAt, // Preserve the actual sale time on synced receipts.
               subtotal: money(sumKobo), discount: money(discountKobo), total,
               items: { create: lines.map((item) => ({
@@ -809,10 +861,16 @@ export class SalesService {
               })) },
               payments: { create: {
                 reference: 'PAY-' + randomUUID(), businessId: dto.businessId,
-                channel, status: 'SUCCEEDED', amount: total,
-                confirmedAt: new Date(), provider,
+                channel, status: held ? 'PENDING' : 'SUCCEEDED', amount: total,
+                confirmedAt: held ? null : new Date(), provider,
                 providerReference: dto.clientRequestId,
-                events: { create: {
+                events: { create: held ? {
+                  providerEventId: 'offline-held-' + dto.clientRequestId,
+                  eventType: HELD_EVENT,
+                  payload: { recordedAt: dto.recordedAt, channel, reasons,
+                    collectedByUserId: userId, heldAt: new Date().toISOString(),
+                    fundsProcessedByKassa: false, syncMode: 'offline-sale-v3' },
+                } : {
                   providerEventId: 'offline-' + dto.clientRequestId,
                   eventType: channel === 'CASH' ? 'offline.cash.synced' : 'offline.merchant.attestation.synced',
                   payload: { recordedAt: dto.recordedAt, channel,
@@ -824,24 +882,28 @@ export class SalesService {
             include: this.include,
           });
 
-          await tx.stockMovement.createMany({
-            data: lines.map((line) => ({
-              productId: line.productId, branchId: dto.branchId,
-              delta: -line.quantity, reason: 'SALE' as const, reference,
-              note: channel + ' collected offline at ' + dto.recordedAt,
-            })),
-          });
-          return this.serialize(sale);
+          if (!held) {
+            await tx.stockMovement.createMany({
+              data: lines.map((line) => ({
+                productId: line.productId, branchId: dto.branchId,
+                delta: -line.quantity, reason: 'SALE' as const, reference,
+                note: channel + ' collected offline at ' + dto.recordedAt,
+              })),
+            });
+          }
+          return sale;
         }, { isolationLevel: 'Serializable', timeout: 15000, maxWait: 5000 });
+        return await this.withReview(saved);
       } catch (error: unknown) {
         const code = (error as { code?: string })?.code;
         // Handle races between device retries without issuing a second sale.
         if (code === 'P2002') {
           const existing = verifyExisting(await this.getOfflineExisting(reference));
-          if (existing) return existing;
+          if (existing) return this.withReview(existing);
         }
-        if (code === 'P2034' && attempt < 2) continue;
-        if (code === 'P2034') {
+        const retry = code === 'P2034' || error instanceof OfflineSyncRetry;
+        if (retry && attempt < 2) continue;
+        if (retry) {
           throw new ConflictException({
             code: 'OFFLINE_RETRY_LATER',
             message: 'Inventory was updated concurrently; please retry syncing this sale.',
@@ -851,6 +913,121 @@ export class SalesService {
       }
     }
     throw new ConflictException('Offline sale could not be synchronized');
+  }
+
+  /** Adds the reasons a held offline sale is waiting for the owner. */
+  private async withReview(sale: Parameters<SalesService['serialize']>[0]) {
+    const serialized = this.serialize(sale);
+    if (sale.status !== 'NEEDS_REVIEW' || !sale.payments.length) return { ...serialized, review: null };
+    const event = await this.prisma.paymentEvent.findFirst({
+      where: { paymentId: sale.payments[0].id, eventType: HELD_EVENT },
+      select: { payload: true, receivedAt: true },
+    });
+    const payload = event?.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
+      ? event.payload as { reasons?: unknown } : {};
+    const reasons = Array.isArray(payload.reasons) ? payload.reasons as ReviewReason[] : [];
+    return { ...serialized, review: { heldAt: event?.receivedAt.toISOString() ?? null, reasons } };
+  }
+
+  // Offline sales waiting for the owner, oldest first so none is forgotten.
+  async reviewQueue(userId: string, query: SalesListQueryDto) {
+    await this.checkAccess(userId, query.businessId, query.branchId, 'View transactions');
+    const sales = await this.prisma.sale.findMany({
+      where: { businessId: query.businessId, branchId: query.branchId, status: 'NEEDS_REVIEW' },
+      include: this.include, orderBy: { createdAt: 'asc' }, take: 100,
+    });
+    return Promise.all(sales.map((sale) => this.withReview(sale)));
+  }
+
+  /**
+   * The owner's decision on a held offline sale. Approving books it as paid at
+   * the price the cashier collected and takes whatever stock is on record
+   * (never below zero; any shortfall is written to the audit event). Rejecting
+   * cancels it: no stock moves and it never counts as revenue.
+   */
+  async reviewOffline(userId: string, id: string, dto: ReviewOfflineSaleDto) {
+    const sale = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
+    if (!sale) throw new NotFoundException('Sale not found');
+    // No branch is passed: the owner covers every branch, and a held sale must
+    // stay decidable even if its branch has since been deactivated.
+    const membership = await requireBusinessPermission(this.prisma, userId, sale.businessId, 'View transactions');
+    if (membership.role.name !== 'Owner') {
+      throw new ForbiddenException('Only the business owner can decide on a held offline sale');
+    }
+    const approve = dto.decision === 'APPROVE';
+    const payment = sale.payments[0];
+    if (sale.status !== 'NEEDS_REVIEW') {
+      const decided = payment && await this.prisma.paymentEvent.findUnique({
+        where: { paymentId_providerEventId: { paymentId: payment.id, providerEventId: 'offline-review-' + sale.id } },
+        select: { eventType: true },
+      });
+      const same = decided?.eventType === (approve ? 'offline.sale.review.approved' : 'offline.sale.review.rejected');
+      if (same) return this.withReview(sale);
+      throw new ConflictException('This sale is not waiting for review');
+    }
+    if (sale.payments.length !== 1 || payment.status !== 'PENDING') {
+      throw new ConflictException('This sale is not waiting for review');
+    }
+    const note = dto.note?.trim() || null;
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const claim = await tx.sale.updateMany({
+          where: { id: sale.id, status: 'NEEDS_REVIEW' },
+          data: { status: approve ? 'PAID' : 'CANCELLED' },
+        });
+        if (claim.count !== 1) throw new ConflictException('This sale was already reviewed');
+        const decidedAt = new Date();
+        const settled = await tx.payment.updateMany({
+          where: { id: payment.id, status: 'PENDING' },
+          data: approve ? { status: 'SUCCEEDED', confirmedAt: decidedAt } : { status: 'CANCELLED' },
+        });
+        if (settled.count !== 1) throw new ConflictException('This sale was already reviewed');
+        const stockShortfall: { productId: string; name: string; missing: number }[] = [];
+        if (approve) {
+          for (const item of [...sale.items].sort((a, b) => a.productId.localeCompare(b.productId))) {
+            const balance = await tx.stockBalance.findUnique({
+              where: { productId_branchId: { productId: item.productId, branchId: sale.branchId } },
+              select: { quantity: true },
+            });
+            const take = Math.min(item.quantity, Math.max(0, balance?.quantity ?? 0));
+            if (take > 0) {
+              const moved = await tx.stockBalance.updateMany({
+                where: { productId: item.productId, branchId: sale.branchId, quantity: { gte: take } },
+                data: { quantity: { decrement: take } },
+              });
+              if (moved.count !== 1) throw new OfflineSyncRetry();
+              await tx.stockMovement.create({
+                data: { productId: item.productId, branchId: sale.branchId, delta: -take,
+                  reason: 'SALE', reference: sale.reference, note: 'Offline sale approved by owner' },
+              });
+            }
+            if (take < item.quantity) {
+              stockShortfall.push({
+                productId: item.productId, name: item.productNameSnapshot, missing: item.quantity - take,
+              });
+            }
+          }
+        }
+        await tx.paymentEvent.create({
+          data: {
+            paymentId: payment.id, providerEventId: 'offline-review-' + sale.id,
+            eventType: approve ? 'offline.sale.review.approved' : 'offline.sale.review.rejected',
+            payload: { decidedByUserId: userId, decidedAt: decidedAt.toISOString(), note,
+              amount: sale.total.toString(), stockShortfall, fundsProcessedByKassa: false },
+          },
+        });
+      }, { isolationLevel: 'Serializable', timeout: 15000, maxWait: 5000 });
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2034' || error instanceof OfflineSyncRetry) {
+        throw new ConflictException({
+          code: 'OFFLINE_RETRY_LATER',
+          message: 'Stock changed while this sale was being reviewed. Please try again.',
+        });
+      }
+      throw error;
+    }
+    const updated = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
+    return this.withReview(updated!);
   }
 
   private getOfflineExisting(reference: string) {

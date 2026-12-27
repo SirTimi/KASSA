@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Menu } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import { formatNaira } from "@/lib/inventory-client";
-import { cancelSale, getSale, refundSale, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
+import { cancelSale, getSale, refundSale, reviewOfflineSale, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
 import { hasBusinessAccess, loadAccess } from "@/lib/kassa-permissions";
 
 export default function TransactionDetailsPage() {
@@ -16,7 +16,8 @@ export default function TransactionDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // Buttons are shown by role for convenience only; the API enforces every rule.
-  const [access, setAccess] = useState({ sales: false, refunds: false });
+  const [access, setAccess] = useState({ sales: false, refunds: false, owner: false });
+  const [reviewNote, setReviewNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [refunding, setRefunding] = useState(false);
@@ -32,6 +33,7 @@ export default function TransactionDetailsPage() {
       if (active) setAccess({
         sales: hasBusinessAccess(business, "Manage sales"),
         refunds: hasBusinessAccess(business, "Refund sales"),
+        owner: hasBusinessAccess(business, "Owner"),
       });
     }).catch((cause) => {
       if (active) setError(cause instanceof Error ? cause.message : "Unable to load transaction.");
@@ -48,6 +50,23 @@ export default function TransactionDetailsPage() {
       setNotice("Sale cancelled. Stock was not affected because nothing had been deducted.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to cancel this sale.");
+    } finally { setBusy(false); }
+  }
+
+  async function decideReview(decision: "APPROVE" | "REJECT") {
+    if (!sale || busy) return;
+    if (!window.confirm(decision === "APPROVE"
+      ? "Approve this sale at " + formatNaira(sale.total) + "? It will count as revenue and stock will be deducted."
+      : "Reject this sale? It will be cancelled and cannot be approved later.")) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      setSale(await reviewOfflineSale(sale.id, decision, reviewNote));
+      setReviewNote("");
+      setNotice(decision === "APPROVE"
+        ? "Sale approved at the price collected. It now counts as revenue and stock was deducted."
+        : "Sale rejected. It is cancelled, counts as no revenue and no stock moved.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to save this decision.");
     } finally { setBusy(false); }
   }
 
@@ -114,6 +133,44 @@ export default function TransactionDetailsPage() {
                   <span className="text-gray-500">Total</span><span className="text-right text-lg font-bold text-emerald-700">{formatNaira(sale.total)}</span>
                 </div>
               </section>
+              {sale.status === "NEEDS_REVIEW" && (
+                <section className="rounded-xl border border-amber-300 bg-amber-50 p-6">
+                  <h3 className="text-base font-semibold text-amber-900">Held for the owner&apos;s review</h3>
+                  <p className="mt-2 text-sm leading-6 text-amber-900">
+                    This sale was collected without internet and did not match the records when it was uploaded.
+                    It is not counted as revenue and no stock has moved.
+                  </p>
+                  <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-900">
+                    {(sale.review?.reasons ?? []).map((reason, index) => <li key={index}>{reason.message}</li>)}
+                  </ul>
+                  {access.owner ? (
+                    <>
+                      <label className="mt-4 block text-sm font-medium text-gray-700">
+                        Note (optional)
+                        <input className="mt-2 w-full rounded-lg border border-gray-200 bg-white p-3 text-sm" maxLength={300}
+                          value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} disabled={busy}
+                          placeholder="For example: promo price agreed with the cashier"/>
+                      </label>
+                      <p className="mt-3 text-xs leading-5 text-gray-600">
+                        Approving records {formatNaira(sale.total)}, the amount the cashier collected, and deducts the stock
+                        that is on record. Rejecting cancels the sale. Either decision is final.
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-3">
+                        <button type="button" disabled={busy} onClick={() => void decideReview("APPROVE")}
+                          className="rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">
+                          {busy ? "Saving..." : "Approve at " + formatNaira(sale.total)}
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => void decideReview("REJECT")}
+                          className="rounded-lg border border-red-300 bg-white px-5 py-3 text-sm font-semibold text-red-700 disabled:opacity-50">
+                          Reject sale
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-4 text-sm font-medium text-amber-900">Only the business owner can approve or reject it.</p>
+                  )}
+                </section>
+              )}
               <section className="rounded-xl border border-gray-200 bg-white p-6">
                 <h3 className="mb-4 text-base font-semibold text-gray-900">Sale items</h3>
                 <div className="w-full overflow-x-auto">
@@ -134,7 +191,7 @@ export default function TransactionDetailsPage() {
                   <span>Total</span><span className="text-lg text-emerald-700">{formatNaira(sale.total)}</span>
                 </div>
               </section>
-              {sale.status !== "DRAFT" && <Link href={"/transactions/" + encodeURIComponent(sale.id) + "/dispute"} className="mr-3 inline-flex rounded-lg border border-emerald-800 px-5 py-3 text-sm font-semibold text-emerald-800">Report an issue</Link>}
+              {sale.status !== "DRAFT" && sale.status !== "NEEDS_REVIEW" && <Link href={"/transactions/" + encodeURIComponent(sale.id) + "/dispute"} className="mr-3 inline-flex rounded-lg border border-emerald-800 px-5 py-3 text-sm font-semibold text-emerald-800">Report an issue</Link>}
               {sale.status === "PAID" ? (
                 <Link href={"/sales/receipt?saleId=" + encodeURIComponent(sale.id)}
                   className="inline-flex rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white">

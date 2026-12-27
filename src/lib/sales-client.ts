@@ -15,7 +15,9 @@ export type SavedSale = {
   reference: string;
   businessId: string;
   branchId: string;
-  status: "DRAFT" | "PENDING_PAYMENT" | "PAID" | "CANCELLED" | "REFUNDED" | "PARTIALLY_REFUNDED";
+  status: "DRAFT" | "PENDING_PAYMENT" | "PAID" | "CANCELLED" | "REFUNDED" | "PARTIALLY_REFUNDED" | "NEEDS_REVIEW";
+  /** Set while an offline sale waits for the owner: why it was held. */
+  review?: { heldAt: string | null; reasons: { code: string; message: string; productId?: string }[] } | null;
   subtotal: string;
   discount: string;
   total: string;
@@ -81,6 +83,19 @@ export function refundSale(id: string, reason: string, restock: boolean): Promis
   });
 }
 
+/** Offline sales held because they did not match the live catalogue, oldest first. */
+export function listReviewQueue(context: Pick<InventoryContext, "businessId" | "branchId">): Promise<SavedSale[]> {
+  const search = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
+  return inventoryFetch<SavedSale[]>("/api/sales/review-queue?" + search);
+}
+
+/** Owner only. Approve books the sale at the price collected; reject cancels it. */
+export function reviewOfflineSale(id: string, decision: "APPROVE" | "REJECT", note?: string): Promise<SavedSale> {
+  return kassaPost<SavedSale>("/api/sales/" + encodeURIComponent(id) + "/review", {
+    decision, ...(note?.trim() ? { note: note.trim() } : {}),
+  });
+}
+
 export type CheckoutReceivingAccount = {
   id: string;
   bankName: string;
@@ -108,6 +123,7 @@ export function getPaymentVerificationStatus(saleId: string): Promise<PaymentVer
 export function saleStatusLabel(status: SavedSale["status"]) {
   if (status === "PAID") return "Success";
   if (status === "PENDING_PAYMENT" || status === "DRAFT") return "Pending";
+  if (status === "NEEDS_REVIEW") return "Needs review";
   return status === "CANCELLED" ? "Cancelled" : status === "REFUNDED" ? "Refunded" : "Partial refund";
 }
 

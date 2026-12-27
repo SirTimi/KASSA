@@ -35,7 +35,7 @@ export type OfflineLine = {
 export type OfflineSale = {
   id: string; userId: string; businessId: string; branchId: string;
   recordedAt: string; lines: OfflineLine[];
-  total: string; status: "pending" | "syncing" | "synced" | "needs_attention";
+  total: string; status: "pending" | "syncing" | "synced" | "needs_attention" | "in_review";
   attempts: number;
   lastError?: string;
   cloudReference?: string;
@@ -260,7 +260,10 @@ async function withQueueLock<T>(work: () => Promise<T>): Promise<T> {
 
 async function syncUnconfirmedSales(): Promise<void> {
   if (navigator.onLine === false) return;
-  const queued = (await listOfflineSales()).filter(sale => sale.status === "pending" || sale.status === "syncing");
+  // Sales the owner is reviewing are asked about again, so this device learns
+  // the decision. The upload is idempotent: the server returns the same sale.
+  const queued = (await listOfflineSales()).filter(sale =>
+    sale.status === "pending" || sale.status === "syncing" || sale.status === "in_review");
   if (!queued.length) return;
   // A fresh catalogue is required to record NEW sales, not to upload old ones.
   // Verify the actual online identity, then submit only its own records. The
@@ -276,9 +279,13 @@ async function syncUnconfirmedSales(): Promise<void> {
     if (!navigator.onLine) break;
     const latest = await getRecord<OfflineSale>("sales", sale.id);
     if (!latest || latest.status === "synced" || latest.status === "needs_attention") continue;
-    const current: OfflineSale = { ...sale, status: "syncing", attempts: sale.attempts + 1, lastError: undefined };
-    await updateSale(current);
-    window.dispatchEvent(new Event("kassa-offline-sync-update"));
+    const recheck = latest.status === "in_review";
+    const current: OfflineSale = recheck ? latest
+      : { ...sale, status: "syncing", attempts: sale.attempts + 1, lastError: undefined };
+    if (!recheck) {
+      await updateSale(current);
+      window.dispatchEvent(new Event("kassa-offline-sync-update"));
+    }
     try {
       const response = await fetch("/api/sales/offline-sync", {
         method: "POST", credentials: "same-origin",
@@ -297,11 +304,26 @@ async function syncUnconfirmedSales(): Promise<void> {
       const details = body && typeof body === "object" ? body as Record<string, unknown> : {};
       const expectedReference = "KSO-" + sale.id.replace(/-/g, "");
       const payments = Array.isArray(details.payments) ? details.payments : [];
-      if (response.ok && details.status === "PAID" && details.reference === expectedReference &&
+      const sameSale = response.ok && details.reference === expectedReference &&
           details.businessId === sale.businessId && details.branchId === sale.branchId &&
           typeof details.total === "string" && nairaToKobo(details.total) === nairaToKobo(sale.total) &&
-          payments.length === 1 && payments[0]?.status === "SUCCEEDED" && payments[0]?.provider === "OFFLINE_CASH") {
+          payments.length === 1 && payments[0]?.provider === "OFFLINE_CASH";
+      if (sameSale && (details.status === "REFUNDED" ||
+          (details.status === "PAID" && payments[0]?.status === "SUCCEEDED"))) {
         await updateSale({ ...current, status: "synced", cloudReference: expectedReference, syncedAt: new Date().toISOString(), lastError: undefined });
+      } else if (sameSale && details.status === "NEEDS_REVIEW") {
+        // Safely on the server, but not booked until the owner approves it.
+        if (!recheck) {
+          const review = details.review && typeof details.review === "object" ? details.review as { reasons?: unknown } : null;
+          const reasons = (Array.isArray(review?.reasons) ? review.reasons : [])
+            .map((reason) => reason && typeof reason === "object" ? (reason as { message?: unknown }).message : null)
+            .filter((text): text is string => typeof text === "string");
+          await updateSale({ ...current, status: "in_review", cloudReference: expectedReference,
+            lastError: ("Saved online and sent to the business owner for review. " + reasons.join(" ")).trim() });
+        }
+      } else if (sameSale && details.status === "CANCELLED") {
+        await updateSale({ ...current, status: "needs_attention", cloudReference: expectedReference,
+          lastError: "The business owner rejected this sale, so it was not recorded. Speak to the owner about the cash collected." });
       } else {
         // NestJS serializes ConflictException({code,message}) inside the
         // top-level "message" property. Handle either shape reliably.
@@ -316,11 +338,12 @@ async function syncUnconfirmedSales(): Promise<void> {
         const identityChanged = code === "OFFLINE_IDENTITY_CHANGED";
         const conflict = response.ok || response.status === 400 || response.status === 403 ||
           (response.status === 409 && code !== "OFFLINE_RETRY_LATER" && !identityChanged);
-        await updateSale({ ...current, status: conflict ? "needs_attention" : "pending", lastError: message });
+        // A failed re-check of a sale already with the owner changes nothing.
+        if (!recheck) await updateSale({ ...current, status: conflict ? "needs_attention" : "pending", lastError: message });
         if (identityChanged || response.status === 401 || response.status === 429 || response.status >= 500) break;
       }
     } catch {
-      await updateSale({ ...current, status: "pending", lastError: "Connection interrupted. Sale remains safely on this device." });
+      if (!recheck) await updateSale({ ...current, status: "pending", lastError: "Connection interrupted. Sale remains safely on this device." });
       break;
     } finally {
       window.dispatchEvent(new Event("kassa-offline-sync-update"));

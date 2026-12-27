@@ -35,6 +35,9 @@ export default function TransactionDetail() {
   const refunded = sale?.status === 'REFUNDED';
   const cancelled = sale?.status === 'CANCELLED';
   const pending = sale?.status === 'PENDING_PAYMENT';
+  const held = sale?.status === 'NEEDS_REVIEW';
+  const isOwner = session.scope?.myRole === 'Owner';
+  const [reviewNote, setReviewNote] = useState('');
   const testPayment = sale?.payments.some(item => item.provider === 'PAYSTACK_TEST') ?? false;
   // Buttons follow the role as a hint only; the server enforces every rule.
   const mayCancel = canAccess(session.scope, 'Manage sales');
@@ -61,6 +64,19 @@ export default function TransactionDetail() {
       void act('cancel', {}, 'Sale cancelled. Stock was not affected.', 'Unable to cancel this sale.');
     } },
   ]);
+  const decide = (decision: 'APPROVE' | 'REJECT') => Alert.alert(
+    decision === 'APPROVE' ? 'Approve this sale?' : 'Reject this sale?',
+    decision === 'APPROVE'
+      ? 'It will be recorded at ' + money(sale?.total ?? '0') + ', count as revenue, and stock will be deducted. This is final.'
+      : 'It will be cancelled and cannot be approved later.', [
+      { text: 'Go back', style: 'cancel' },
+      { text: decision === 'APPROVE' ? 'Approve' : 'Reject', style: decision === 'APPROVE' ? 'default' : 'destructive', onPress: () => {
+        void act('review', { decision, ...(reviewNote.trim() ? { note: reviewNote.trim() } : {}) },
+          decision === 'APPROVE' ? 'Sale approved at the price collected. It now counts as revenue and stock was deducted.'
+            : 'Sale rejected. It is cancelled, counts as no revenue and no stock moved.',
+          'Unable to save this decision.');
+      } },
+    ]);
   const submitRefund = () => {
     if (!reason.trim()) { setError('Enter the reason for this refund.'); return; }
     void act('refund', { reason: reason.trim(), restock },
@@ -78,7 +94,7 @@ export default function TransactionDetail() {
         <Text style={s.ref}>{sale.reference}</Text>
         <Text style={s.small}>{new Date(sale.createdAt).toLocaleString('en-NG')}</Text>
         <View style={s.status}><StatusChip
-          label={paid ? 'Successful' : refunded ? 'Refunded' : cancelled ? 'Cancelled' : failed ? 'Failed' : 'Pending'}
+          label={paid ? 'Successful' : refunded ? 'Refunded' : cancelled ? 'Cancelled' : failed ? 'Failed' : held ? 'Needs review' : 'Pending'}
           color={paid ? 'green' : refunded || cancelled || failed ? 'red' : 'orange'}/></View>
         <Text style={s.total}>{money(sale.total)}</Text>
         {Number(sale.discount ?? 0) > 0 && <Text style={s.small}>Subtotal: {money(sale.subtotal)} · Discount: −{money(sale.discount ?? '0')}</Text>}
@@ -101,7 +117,20 @@ export default function TransactionDetail() {
       {paid ? <SmallAction label="Open verified receipt" onPress={() => router.push({
         pathname: '/cashier/receipt', params: { saleId: sale.id },
       })}/> : refunded ? <InlineNotice text="This sale was refunded and no longer counts as revenue."/>
-        : cancelled ? <InlineNotice text="This sale was cancelled before payment."/>
+        : cancelled ? <InlineNotice text="This sale was cancelled and does not count as revenue."/>
+        : held ? <KCard>
+          <Text style={s.ref}>Held for the owner&apos;s review</Text>
+          <Text style={s.small}>This sale was collected without internet and did not match the records when it was uploaded. It is not counted as revenue and no stock has moved.</Text>
+          {(sale.review?.reasons ?? []).map((item, index) => <Text key={index} style={s.small}>• {item.message}</Text>)}
+          {isOwner ? <>
+            <TextInput style={s.input} accessibilityLabel="Review note" placeholder="Note (optional)"
+              placeholderTextColor={C.faint} value={reviewNote} onChangeText={setReviewNote} maxLength={300} editable={!busy}/>
+            <View style={s.actions}>
+              <SmallAction label="Reject sale" secondary disabled={busy} onPress={() => decide('REJECT')}/>
+              <SmallAction label={busy ? 'Saving…' : 'Approve ' + money(sale.total)} disabled={busy} onPress={() => decide('APPROVE')}/>
+            </View>
+          </> : <Text style={s.small}>Only the business owner can approve or reject it.</Text>}
+        </KCard>
         : <InlineNotice warning text="Payment is not confirmed. Do not release goods or issue a verified receipt until payment is confirmed."/>}
       {pending && mayCancel && <SmallAction label={busy ? 'Working…' : 'Cancel sale'} secondary disabled={busy} onPress={cancelSale}/>}
       {paid && mayRefund && !testPayment && !refunding &&

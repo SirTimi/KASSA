@@ -6,7 +6,7 @@ import { SymbolView } from 'expo-symbols';
 import { useKassaSession } from './api';
 import { useKassaConnectivity } from './connectivity';
 import { useKassaDemo } from './store';
-import { getOfflineSaleQueueStatus, getOfflineSales, type OfflineCashRecord } from './offline-cash';
+import { getOfflineSaleQueueStatus, getOfflineSales, type OfflineCashRecord, stillOnDevice } from './offline-cash';
 import { C, naira } from './theme';
 
 function initials(name: string) {
@@ -43,7 +43,7 @@ function BusinessHeaderContent({ logo }: { logo: React.ReactNode }) {
       const [queue, rows] = await Promise.all([getOfflineSaleQueueStatus(key), getOfflineSales(key)]);
       if (isCurrent()) {
         setAlerts(queue.waiting);
-        setRecent(rows.filter(row => row.status !== 'SYNCED').slice(0, 5));
+        setRecent(rows.filter(row => stillOnDevice(row.status)).slice(0, 5));
         setNotificationError('');
       }
     } catch {

@@ -12,7 +12,7 @@ export type OfflineLine = {
 };
 export type OfflinePaymentChannel = 'CASH' | 'POS' | 'CARD' | 'BANK_TRANSFER';
 export type OfflineCashRecord = {
-  id: string; recordedAt: string; status: 'QUEUED' | 'REVIEW' | 'SYNCED';
+  id: string; recordedAt: string; status: 'QUEUED' | 'REVIEW' | 'SYNCED' | 'HELD';
   total: string; subtotal: string; discount: string; cashReceived: string; channel: OfflinePaymentChannel;
   customerName: string | null; items: OfflineLine[];
   error: string | null;
@@ -151,6 +151,11 @@ export async function getOfflineSales(scope: OfflineScope): Promise<OfflineCashR
   return records.map(fromDb);
 }
 
+/**
+ * HELD means the sale is safely on the server, waiting for the business owner
+ * to approve or reject it. It no longer depends on this phone.
+ */
+export const stillOnDevice = (status: OfflineCashRecord['status']) => status !== 'SYNCED' && status !== 'HELD';
 export type OfflineSaleQueueStatus = { waiting: number; queued: number; review: number };
 
 /** Count all unsynced sales, not just the latest 150 shown in history. */
@@ -161,7 +166,7 @@ export async function getOfflineSaleQueueStatus(scope: OfflineScope): Promise<Of
       COALESCE(SUM(CASE WHEN state='QUEUED' THEN 1 ELSE 0 END), 0) AS queued,
       COALESCE(SUM(CASE WHEN state='REVIEW' THEN 1 ELSE 0 END), 0) AS review
     FROM offline_cash_sales
-    WHERE userId=? AND businessId=? AND branchId=? AND state!='SYNCED'`,
+    WHERE userId=? AND businessId=? AND branchId=? AND state NOT IN ('SYNCED','HELD')`,
     ...params(scope),
   );
   return { waiting: row?.waiting ?? 0, queued: row?.queued ?? 0, review: row?.review ?? 0 };
@@ -254,20 +259,21 @@ let syncing = false;
 export async function syncOfflineCash(scope: OfflineScope,
   request: <T>(path: string, body: unknown) => Promise<T>,
   retryReview = false,
-): Promise<{ synced: number; review: number; remaining: number }> {
-  if (syncing) return { synced: 0, review: 0, remaining: 0 };
+): Promise<{ synced: number; review: number; held: number; remaining: number }> {
+  if (syncing) return { synced: 0, review: 0, held: 0, remaining: 0 };
   syncing = true;
   try {
     const db = await database();
     const rows = await db.getAllAsync<DbSale>(
       `SELECT id,recordedAt,state,total,discount,cashReceived,channel,customerName,itemsJson,lastError
        FROM offline_cash_sales WHERE userId=? AND businessId=? AND branchId=?
-         AND (state='QUEUED' ${retryReview ? "OR state='REVIEW'" : ""})
+         AND (state='QUEUED' OR state='HELD' ${retryReview ? "OR state='REVIEW'" : ""})
        ORDER BY recordedAt ASC LIMIT 100`,
       ...params(scope),
     );
     let synced = 0;
     let review = 0;
+    let held = 0;
     for (const row of rows) {
       const lines = JSON.parse(row.itemsJson) as OfflineLine[];
       try {
@@ -281,10 +287,30 @@ export async function syncOfflineCash(scope: OfflineScope,
             productId: line.productId, quantity: line.quantity, unitPrice: line.unitPrice,
           })),
         });
-        if (sale.status !== 'PAID' || Math.round(Number(sale.total) * 100) !== Math.round(Number(row.total) * 100) ||
-          Math.round(Number(sale.discount ?? 0) * 100) !== Math.round(Number(row.discount) * 100) || !sale.payments.some(payment =>
-          payment.channel === (row.channel || 'CASH') && payment.status === 'SUCCEEDED' &&
-          payment.provider === ((row.channel || 'CASH') === 'CASH' ? 'OFFLINE_CASH' : 'OFFLINE_MERCHANT_ATTESTED'))) {
+        const channel = row.channel || 'CASH';
+        const sameSale = Math.round(Number(sale.total) * 100) === Math.round(Number(row.total) * 100) &&
+          Math.round(Number(sale.discount ?? 0) * 100) === Math.round(Number(row.discount) * 100) &&
+          sale.payments.some(payment => payment.channel === channel &&
+            payment.provider === (channel === 'CASH' ? 'OFFLINE_CASH' : 'OFFLINE_MERCHANT_ATTESTED'));
+        if (sameSale && sale.status === 'NEEDS_REVIEW') {
+          // On the server, but not booked until the owner approves it.
+          if (row.state !== 'HELD') {
+            const reasons = (sale.review?.reasons ?? []).map(reason => reason.message).join(' ');
+            await db.runAsync("UPDATE offline_cash_sales SET state='HELD',lastError=? WHERE id=?",
+              ('Sent to the business owner for review. ' + reasons).trim(), row.id);
+          }
+          held += 1;
+          continue;
+        }
+        if (sameSale && sale.status === 'CANCELLED') {
+          await db.runAsync("UPDATE offline_cash_sales SET state='REVIEW',lastError=? WHERE id=?",
+            'The business owner rejected this sale, so it was not recorded. Speak to the owner about the money collected.', row.id);
+          review += 1;
+          continue;
+        }
+        const booked = sale.status === 'REFUNDED' ||
+          (sale.status === 'PAID' && sale.payments.some(payment => payment.status === 'SUCCEEDED'));
+        if (!sameSale || !booked) {
           throw new Error('Offline sale totals or payment conflict: owner review required.');
         }
         await db.runAsync(
@@ -292,6 +318,8 @@ export async function syncOfflineCash(scope: OfflineScope,
           new Date().toISOString(), row.id);
         synced += 1;
       } catch (cause) {
+        // A failed re-check of a sale already with the owner changes nothing.
+        if (row.state === 'HELD') continue;
         const message = cause instanceof Error ? cause.message : 'Could not sync sale.';
         if (/conflict|insufficient|changed|owner review|reconciliation|date is outside|price differs|unavailable|retry|400|409/i.test(message)) {
           await db.runAsync("UPDATE offline_cash_sales SET state='REVIEW',lastError=? WHERE id=?", message, row.id);
@@ -305,9 +333,9 @@ export async function syncOfflineCash(scope: OfflineScope,
       }
     }
     const pending = await db.getFirstAsync<{ count: number }>(
-      "SELECT COUNT(*) as count FROM offline_cash_sales WHERE userId=? AND businessId=? AND branchId=? AND state!='SYNCED'",
+      "SELECT COUNT(*) as count FROM offline_cash_sales WHERE userId=? AND businessId=? AND branchId=? AND state NOT IN ('SYNCED','HELD')",
       ...params(scope),
     );
-    return { synced, review, remaining: pending?.count ?? 0 };
+    return { synced, review, held, remaining: pending?.count ?? 0 };
   } finally { syncing = false; }
 }

@@ -26,14 +26,26 @@ function fixture(options = {}) {
       },
     },
     product: { findMany: async ({ where }) => {
-      assert.equal(where.archivedAt, null);
-      return options.archived ? [] : [{ id: 'product-1', name: 'Product', sellingPrice: options.price ?? '100.00', costPrice: '50.00' }];
+      // Archived products are read too, so a sale of one can be held for review.
+      assert.equal(where.archivedAt, undefined);
+      return [{ id: 'product-1', name: 'Product', sellingPrice: options.price ?? '100.00', costPrice: '50.00',
+        archivedAt: options.archived ? new Date() : null }].filter(product => where.id.in.includes(product.id));
     } },
-    stockBalance: { updateMany: async ({ where, data }) => {
-      assert.equal(where.branchId, dto.branchId);
-      if (stock < where.quantity.gte) return { count: 0 };
-      stock -= data.quantity.decrement;
-      return { count: 1 };
+    stockBalance: {
+      findMany: async ({ where }) => {
+        assert.equal(where.branchId, dto.branchId);
+        return [{ productId: 'product-1', quantity: stock }];
+      },
+      updateMany: async ({ where, data }) => {
+        assert.equal(where.branchId, dto.branchId);
+        if (stock < where.quantity.gte) return { count: 0 };
+        stock -= data.quantity.decrement;
+        return { count: 1 };
+      },
+    },
+    paymentEvent: { findFirst: async ({ where }) => {
+      const event = saved?.payments[0].events.create;
+      return event && event.eventType === where.eventType ? { payload: event.payload, receivedAt: new Date() } : null;
     } },
     stockMovement: { createMany: async ({ data }) => {
       calls.movements += data.length;
@@ -83,21 +95,61 @@ test('changed identity, unauthorized branch and future date do not create sales'
   await assert.rejects(f.service.syncOfflineCash(userId, { ...dto, recordedAt: new Date(Date.now() + 3600000).toISOString() }), { status: 400 });
   assert.equal(f.calls.creates, 0);
 });
-test('a sale recorded more than 30 days ago cannot be backdated into the books', async () => {
+test('a sale recorded more than 30 days ago is held for the owner, not booked', async () => {
   const f = fixture();
   const stale = { ...dto, recordedAt: new Date(Date.now() - 31 * 86400000).toISOString() };
-  await assert.rejects(f.service.syncOfflineCash(userId, stale), e => e.status === 409 && e.getResponse().code === 'OFFLINE_SALE_TOO_OLD');
-  assert.equal(f.calls.creates, 0);
+  const held = await f.service.syncOfflineCash(userId, stale);
+  assert.equal(held.status, 'NEEDS_REVIEW');
+  assert.deepEqual(held.review.reasons.map(reason => reason.code), ['OFFLINE_SALE_TOO_OLD']);
+  assert.equal(held.payments[0].status, 'PENDING');
+  assert.equal(f.calls.creates, 1);
+  assert.equal(f.calls.movements, 0);
   assert.equal(f.state().stock, 10);
 });
-test('price, archive and stock conflicts preserve unsynced sale without cloud writes', async () => {
-  for (const options of [{ price: '120.00' }, { archived: true }, { stock: 1 }]) {
+test('price, archive and stock conflicts are held for review: saved, unpaid, no stock moved', async () => {
+  for (const [options, code] of [
+    [{ price: '120.00' }, 'OFFLINE_PRICE_CHANGED'], [{ archived: true }, 'OFFLINE_PRODUCT_UNAVAILABLE'],
+    [{ stock: 1 }, 'OFFLINE_STOCK_CONFLICT'],
+  ]) {
     const f = fixture(options);
-    await assert.rejects(f.service.syncOfflineCash(userId, dto), { status: 409 });
-    assert.equal(f.state().saved, null);
-    assert.equal(f.calls.creates, 0);
+    const held = await f.service.syncOfflineCash(userId, dto);
+    assert.equal(held.status, 'NEEDS_REVIEW');
+    assert.deepEqual(held.review.reasons.map(reason => reason.code), [code]);
+    assert.equal(held.review.reasons[0].productId, 'product-1');
+    // Held at the price the cashier collected, not the catalogue price.
+    assert.equal(held.total, '200.00');
+    assert.equal(held.items[0].unitPrice, '100.00');
+    assert.equal(held.payments[0].status, 'PENDING');
+    assert.equal(held.payments[0].confirmedAt, null);
+    assert.equal(f.calls.creates, 1);
+    assert.equal(f.calls.movements, 0);
     assert.equal(f.state().stock, options.stock ?? 10);
   }
+});
+test('several problems on one sale are all reported, and a retry returns the same held sale', async () => {
+  const f = fixture({ price: '120.00', stock: 1 });
+  const held = await f.service.syncOfflineCash(userId, dto);
+  assert.deepEqual(held.review.reasons.map(reason => reason.code), ['OFFLINE_PRICE_CHANGED', 'OFFLINE_STOCK_CONFLICT']);
+  const again = await f.service.syncOfflineCash(userId, dto);
+  assert.equal(again.status, 'NEEDS_REVIEW');
+  assert.equal(again.reference, held.reference);
+  assert.equal(again.review.reasons.length, 2);
+  assert.equal(f.calls.creates, 1);
+  assert.equal(f.state().stock, 1);
+});
+test('an offline discount the cashier may not give is held instead of blocking the queue', async () => {
+  const f = fixture();
+  const held = await f.service.syncOfflineCash(userId, { ...dto, discountAmount: '50.00' });
+  assert.equal(held.status, 'NEEDS_REVIEW');
+  assert.deepEqual(held.review.reasons.map(reason => reason.code), ['DISCOUNT_NOT_PERMITTED']);
+  assert.equal(held.total, '150.00');
+  assert.equal(f.state().stock, 10);
+});
+test('a product from another business is refused outright', async () => {
+  const f = fixture();
+  const foreign = { ...dto, items: [{ productId: 'product-9', quantity: 1, unitPrice: '100.00' }] };
+  await assert.rejects(f.service.syncOfflineCash(userId, foreign), e => e.status === 409 && e.getResponse().code === 'OFFLINE_PRODUCT_UNAVAILABLE');
+  assert.equal(f.calls.creates, 0);
 });
 test('serialization retries succeed once and exhaustion is retryable', async () => {
   const f = fixture({ retryFailures: 2 });
