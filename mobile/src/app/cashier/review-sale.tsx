@@ -3,6 +3,8 @@ import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } fro
 import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useKassaDemo } from '@/components/kassa-demo/store';
+import { useKassaSession } from '@/components/kassa-demo/api';
+import { canAccess } from '@/components/kassa-demo/access';
 import { C, naira } from '@/components/kassa-demo/theme';
 import { KScreen } from '@/components/kassa-demo/ui';
 import { CheckoutProgress } from '@/components/kassa-demo/checkout-progress';
@@ -14,6 +16,13 @@ const icon = (name: IconName, size = 20, color: string = C.green) =>
 export default function ReviewSale() {
   const store = useKassaDemo();
   const router = useRouter();
+  const { scope } = useKassaSession();
+  // Hints only: the server refuses discounts without the permission or above the limit.
+  const isOwner = scope?.myRole === 'Owner';
+  const mayDiscount = canAccess(scope, 'Apply discounts');
+  const discountLimit = scope?.maxDiscountPercent;
+  const overLimit = !isOwner && typeof discountLimit === 'number' && !store.pendingSale &&
+    Math.round(store.discount * 100) * 100 > Math.round(store.subtotal * 100) * discountLimit;
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 420 || fontScale > 1.1;
   const selected = store.lines.map(line => ({
@@ -93,8 +102,10 @@ export default function ReviewSale() {
         <Text style={s.label}>Subtotal</Text>
         <Text style={[s.smallBold, s.summaryAmount]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{naira(store.subtotal)}</Text>
       </View>
-      {!store.pendingSale && <View style={s.discountPanel}>
+      {!store.pendingSale && mayDiscount && <View style={s.discountPanel}>
         <Text style={s.customerLabel}>Apply discount (optional)</Text>
+        {!isOwner && typeof discountLimit === 'number' &&
+          <Text style={s.label}>Your limit is {discountLimit}% of the subtotal.</Text>}
         <View style={s.discountModes}>
           {(['fixed', 'percent'] as const).map(type => <Pressable key={type}
             accessibilityRole="radio" accessibilityState={{ checked: store.discountType === type }}
@@ -108,6 +119,7 @@ export default function ReviewSale() {
           placeholderTextColor={C.faint} value={store.discountInput} maxLength={15}
           onChangeText={store.setDiscountInput}/>
         {!store.discountValid && <Text style={s.discountError}>Enter a valid discount smaller than the subtotal. The amount payable must remain positive.</Text>}
+        {overLimit && <Text style={s.discountError}>This is above your {discountLimit}% limit. Reduce it or ask the business owner.</Text>}
       </View>}
       <View style={s.sumRow}>
         <Text style={s.label}>Discount</Text><Text style={s.smallBold}>−{naira(store.discount)}</Text>

@@ -32,6 +32,8 @@ const tabs: Tab[] = ['Staff', 'Branches', 'Roles & Permissions'];
 const rolePermissionOptions = [
   'View dashboard',
   'Manage sales',
+  'Apply discounts',
+  'Refund sales',
   'View transactions',
   'Manage products & inventory',
   'View reports & analytics',
@@ -243,6 +245,28 @@ export default function StaffAndBranches() {
     setError('');
     setForm('role');
   };
+  // Ends the person's access to this business at once; their past sales stay on record.
+  const removeStaff = (person: Staff) => {
+    if (!scope || person.status !== 'Active' || person.role === 'Owner') return;
+    Alert.alert('Remove ' + person.name + '?',
+      'They will lose access to this business immediately. Their past sales stay on record.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove staff', style: 'destructive', onPress: () => {
+        void (async () => {
+          if (busy) return;
+          setBusy(true); setError('');
+          try {
+            await session.request('staff-branches/members/' + encodeURIComponent(person.id),
+              { businessId: scope.businessId }, 'DELETE');
+            await reload();
+            Alert.alert('Staff removed', person.name + ' can no longer access this business.');
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : 'Unable to remove this staff member.');
+          } finally { setBusy(false); }
+        })();
+      } },
+    ]);
+  };
   const removeRole = (role: Role) => {
     if (!scope || !isOwner || role.isSystem) return;
     Alert.alert('Remove role?', 'Remove "' + role.name +
@@ -404,7 +428,10 @@ export default function StaffAndBranches() {
       <RecordRow key={person.id} title={person.name}
         subtitle={person.email + ' · ' + person.role + ' · ' + person.branch}
         status={person.status} tone={person.status === 'Active' ? 'green' : 'orange'}
-        onPress={() => Alert.alert(person.name, 'Role: ' + person.role + '\nBranch: ' + person.branch + '\nStatus: ' + person.status)}/>)}
+        onPress={() => Alert.alert(person.name, 'Role: ' + person.role + '\nBranch: ' + person.branch + '\nStatus: ' + person.status,
+          person.status === 'Active' && person.role !== 'Owner'
+            ? [{ text: 'Close', style: 'cancel' }, { text: 'Remove from business', style: 'destructive', onPress: () => removeStaff(person) }]
+            : undefined)}/>)}
     {tab === 'Branches' && (showAll ? visible.branches : visible.branches.slice(0, 10)).map(branch =>
       <RecordRow key={branch.id} title={branch.name}
         subtitle={branch.location + ' · ' + branch.staffCount + ' staff'}

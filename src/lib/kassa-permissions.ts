@@ -1,6 +1,8 @@
 export const KASSA_PERMISSIONS = {
   dashboard: "View dashboard",
   sales: "Manage sales",
+  discounts: "Apply discounts",
+  refunds: "Refund sales",
   transactions: "View transactions",
   legacySales: "Manage sales & transactions",
   inventory: "Manage products & inventory",

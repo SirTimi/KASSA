@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import {
-  createInvitation, getStaffSummary, revokeInvitation, staffContext, updateStaff, staffPatch, deleteRole,
+  createInvitation, getStaffSummary, revokeInvitation, staffContext, updateStaff, staffPatch, deleteRole, removeStaff,
   type BranchRecord, type RoleRecord, type StaffRecord, type StaffSummary,
 } from "@/lib/staff-branches-client";
 
@@ -73,7 +73,8 @@ export default function StaffBranchPage() {
     name: "", code: "", address: "", city: "", state: "", phone: "", isActive: true,
   });
   const editablePermissions = [
-    "View dashboard", "Manage sales", "View transactions", "Manage products & inventory",
+    "View dashboard", "Manage sales", "Apply discounts", "Refund sales", "View transactions",
+    "Manage products & inventory",
     "View reports & analytics", "Manage customers", "Manage staff & branches",
     "Manage business settings", "View financial overview",
   ];
@@ -175,6 +176,21 @@ export default function StaffBranchPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to cancel invitation.");
     }
+  }
+
+  async function removeMember(member: StaffRecord) {
+    if (!businessId || saving) return;
+    if (!window.confirm("Remove " + member.name + " from this business? They will lose access immediately. " +
+        "Their past sales stay on record.")) return;
+    setSaving(true); setError("");
+    try {
+      await removeStaff(businessId, member.id);
+      if (editing?.id === member.id) setEditing(null);
+      await reload(businessId);
+      setToast(member.name + " was removed and can no longer access this business.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to remove this staff member.");
+    } finally { setSaving(false); }
   }
 
   async function saveAssignment() {
@@ -442,9 +458,13 @@ export default function StaffBranchPage() {
                     <td className="px-6 py-4"><StatusBadge status={person.status}/></td>
                     <td className="whitespace-nowrap px-6 py-4">
                       {person.role !== "Owner" && (person.status === "Active"
-                        ? <button className="flex items-center gap-1 text-xs text-emerald-800" onClick={() => {
-                          setEditing(person); setEditRoleId(person.roleId ?? ""); setEditBranchId(person.branchId ?? "");
-                        }}><MoreHorizontal size={16}/>Assign</button>
+                        ? <span className="flex items-center gap-4">
+                          <button className="flex items-center gap-1 text-xs text-emerald-800" onClick={() => {
+                            setEditing(person); setEditRoleId(person.roleId ?? ""); setEditBranchId(person.branchId ?? "");
+                          }}><MoreHorizontal size={16}/>Assign</button>
+                          <button className="text-xs text-red-700 disabled:opacity-50" disabled={saving}
+                            onClick={() => void removeMember(person)}>Remove</button>
+                        </span>
                         : <button className="text-xs text-red-700" onClick={() => void cancelInvite(person)}>Cancel invite</button>)}
                     </td>
                   </tr>)}

@@ -67,6 +67,20 @@ export function confirmMerchantPayment(id: string, bankAccountId?: string): Prom
   });
 }
 
+/** Abandon a sale that was never paid. Stock is not affected. */
+export function cancelSale(id: string, reason?: string): Promise<SavedSale> {
+  return kassaPost<SavedSale>("/api/sales/" + encodeURIComponent(id) + "/cancel", {
+    ...(reason?.trim() ? { reason: reason.trim() } : {}),
+  });
+}
+
+/** Record a full refund. KASSA does not move money; the business returns it. */
+export function refundSale(id: string, reason: string, restock: boolean): Promise<SavedSale> {
+  return kassaPost<SavedSale>("/api/sales/" + encodeURIComponent(id) + "/refund", {
+    reason: reason.trim(), restock,
+  });
+}
+
 export type CheckoutReceivingAccount = {
   id: string;
   bankName: string;

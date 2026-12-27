@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
-import { ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
+import { CancelSaleDto, ConfirmCashDto, ConfirmMerchantPaymentDto, CreateSaleDto, OfflineCashSaleDto, RefundSaleDto, SalesListQueryDto, ScanLookupQueryDto } from './dto/sales.dto';
 import { SalesService } from './sales.service';
 import { SaleDisputeDto } from './dto/sale-dispute.dto';
 
@@ -78,6 +78,18 @@ export class SalesController {
     @Body() dto: ConfirmMerchantPaymentDto,
   ) {
     return this.sales.confirmMerchantPayment(request.userId, id, dto);
+  }
+
+  @Post(':saleId/cancel')
+  @ApiOperation({ summary: 'Cancel a sale that is still awaiting payment; stock is untouched because it was never deducted' })
+  cancel(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string, @Body() dto: CancelSaleDto) {
+    return this.sales.cancel(request.userId, id, dto);
+  }
+
+  @Post(':saleId/refund')
+  @ApiOperation({ summary: 'Record a full refund of a paid sale (owner or Refund sales permission); optionally return items to stock' })
+  refund(@Req() request: AuthenticatedRequest, @Param('saleId', ParseUUIDPipe) id: string, @Body() dto: RefundSaleDto) {
+    return this.sales.refund(request.userId, id, dto);
   }
 
   @Post(':saleId/confirm-cash')

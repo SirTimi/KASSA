@@ -13,6 +13,8 @@ export type KassaScope = {
   branchAddress?: string | null;
   myRole?: string;
   myPermissions?: string[];
+  /** Highest discount (percent of subtotal) staff may give; the owner is not limited. */
+  maxDiscountPercent?: number;
 };
 type Account = { id: string; email: string; fullName: string };
 type LoginResponse = { user: Account; accessToken: string; refreshToken?: string };
@@ -21,6 +23,7 @@ type Business = {
   name: string;
   myPermissions: string[];
   myRole: string;
+  maxDiscountPercent?: number;
   branches: { id: string; name: string; address?: string | null; isActive: boolean }[];
 };
 export type CheckoutSale = {
@@ -178,13 +181,14 @@ async function getPermittedScopes(token: string, signal?: AbortSignal): Promise<
   return businesses
       .filter(b => b.myRole === 'Owner' || b.myPermissions.includes('*') ||
         b.myPermissions.some(permission => [
-          'View dashboard', 'Manage sales', 'View transactions', 'Manage sales & transactions',
+          'View dashboard', 'Manage sales', 'Apply discounts', 'Refund sales', 'View transactions', 'Manage sales & transactions',
           'Manage customers', 'Manage products & inventory', 'View reports & analytics',
           'Manage staff & branches', 'Manage business settings', 'View financial overview',
         ].includes(permission)))
       .flatMap(b => b.branches.filter(branch => branch.isActive).map(branch => ({
         businessId: b.id, businessName: b.name, branchId: branch.id, branchName: branch.name,
         branchAddress: branch.address ?? null, myRole: b.myRole, myPermissions: b.myPermissions,
+        maxDiscountPercent: b.maxDiscountPercent,
       })));
 }
 function chooseScope(scopes: KassaScope[], saved: RememberedSession | null): KassaScope | null {

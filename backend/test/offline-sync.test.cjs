@@ -6,7 +6,7 @@ const userId = 'cashier-1';
 const dto = {
   businessId: 'business-1', branchId: 'branch-1', expectedUserId: userId,
   clientRequestId: '04f08568-31e2-4a20-83c1-a7ac905b0920',
-  recordedAt: new Date(Date.now() - 30 * 86400000).toISOString(),
+  recordedAt: new Date(Date.now() - 20 * 86400000).toISOString(),
   cashReceived: true, items: [{ productId: 'product-1', quantity: 2, unitPrice: '100.00' }],
 };
 function fixture(options = {}) {
@@ -82,6 +82,13 @@ test('changed identity, unauthorized branch and future date do not create sales'
   const f = fixture();
   await assert.rejects(f.service.syncOfflineCash(userId, { ...dto, recordedAt: new Date(Date.now() + 3600000).toISOString() }), { status: 400 });
   assert.equal(f.calls.creates, 0);
+});
+test('a sale recorded more than 30 days ago cannot be backdated into the books', async () => {
+  const f = fixture();
+  const stale = { ...dto, recordedAt: new Date(Date.now() - 31 * 86400000).toISOString() };
+  await assert.rejects(f.service.syncOfflineCash(userId, stale), e => e.status === 409 && e.getResponse().code === 'OFFLINE_SALE_TOO_OLD');
+  assert.equal(f.calls.creates, 0);
+  assert.equal(f.state().stock, 10);
 });
 test('price, archive and stock conflicts preserve unsynced sale without cloud writes', async () => {
   for (const options of [{ price: '120.00' }, { archived: true }, { stock: 1 }]) {

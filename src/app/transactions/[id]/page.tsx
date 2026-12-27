@@ -6,7 +6,8 @@ import Link from "next/link";
 import { Menu } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import { formatNaira } from "@/lib/inventory-client";
-import { getSale, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
+import { cancelSale, getSale, refundSale, saleStatusLabel, type SavedSale } from "@/lib/sales-client";
+import { hasBusinessAccess, loadAccess } from "@/lib/kassa-permissions";
 
 export default function TransactionDetailsPage() {
   const params = useParams<{ id: string }>();
@@ -14,16 +15,56 @@ export default function TransactionDetailsPage() {
   const [sale, setSale] = useState<SavedSale | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Buttons are shown by role for convenience only; the API enforces every rule.
+  const [access, setAccess] = useState({ sales: false, refunds: false });
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [refunding, setRefunding] = useState(false);
+  const [refundReason, setRefundReason] = useState("");
+  const [restock, setRestock] = useState(true);
 
   useEffect(() => {
     let active = true;
-    getSale(params.id).then((result) => {
-      if (active) { setSale(result); setError(""); }
+    getSale(params.id).then(async (result) => {
+      if (!active) return;
+      setSale(result); setError("");
+      const business = (await loadAccess().catch(() => [])).find((item) => item.id === result.businessId);
+      if (active) setAccess({
+        sales: hasBusinessAccess(business, "Manage sales"),
+        refunds: hasBusinessAccess(business, "Refund sales"),
+      });
     }).catch((cause) => {
       if (active) setError(cause instanceof Error ? cause.message : "Unable to load transaction.");
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [params.id]);
+
+  async function cancelPending() {
+    if (!sale || busy) return;
+    if (!window.confirm("Cancel this unpaid sale? It cannot be reopened.")) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      setSale(await cancelSale(sale.id));
+      setNotice("Sale cancelled. Stock was not affected because nothing had been deducted.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to cancel this sale.");
+    } finally { setBusy(false); }
+  }
+
+  async function submitRefund() {
+    if (!sale || busy) return;
+    if (!refundReason.trim()) { setError("Enter the reason for this refund."); return; }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      setSale(await refundSale(sale.id, refundReason, restock));
+      setRefunding(false); setRefundReason("");
+      setNotice(restock
+        ? "Refund recorded and the items were returned to stock. Return the money to the customer."
+        : "Refund recorded. Stock was left unchanged. Return the money to the customer.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to record this refund.");
+    } finally { setBusy(false); }
+  }
 
   return (
     <div className="min-h-screen bg-[#F5F6F8]">
@@ -38,6 +79,7 @@ export default function TransactionDetailsPage() {
           <Link href="/transactions" className="text-sm font-medium text-emerald-700">← Back to transactions</Link>
           {loading && <p role="status" className="text-sm text-gray-500">Loading transaction...</p>}
           {error && <p role="alert" className="rounded-lg border border-red-200 bg-white p-4 text-sm text-red-700">{error}</p>}
+          {notice && <p role="status" className="rounded-lg border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-800">{notice}</p>}
           {sale && (
             <>
               <section className="rounded-xl border border-gray-200 bg-white p-6">
@@ -98,11 +140,52 @@ export default function TransactionDetailsPage() {
                   className="inline-flex rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white">
                   View verified receipt
                 </Link>
-              ) : (
+              ) : sale.status === "PENDING_PAYMENT" || sale.status === "DRAFT" ? (
                 <Link href={"/sales/payment?saleId=" + encodeURIComponent(sale.id)}
                   className="inline-flex rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white">
                   View payment status
                 </Link>
+              ) : null}
+              {sale.status === "PENDING_PAYMENT" && access.sales && (
+                <button type="button" disabled={busy} onClick={() => void cancelPending()}
+                  className="ml-3 inline-flex rounded-lg border border-red-300 px-5 py-3 text-sm font-semibold text-red-700 disabled:opacity-50">
+                  Cancel sale
+                </button>
+              )}
+              {sale.status === "PAID" && access.refunds && !refunding &&
+                !sale.payments.some((payment) => payment.provider === "PAYSTACK_TEST") && (
+                <button type="button" disabled={busy} onClick={() => { setRefunding(true); setNotice(""); }}
+                  className="ml-3 inline-flex rounded-lg border border-red-300 px-5 py-3 text-sm font-semibold text-red-700 disabled:opacity-50">
+                  Refund sale
+                </button>
+              )}
+              {sale.status === "PAID" && refunding && (
+                <section className="rounded-xl border border-red-200 bg-white p-6">
+                  <h3 className="text-base font-semibold text-gray-900">Refund {formatNaira(sale.total)}</h3>
+                  <p className="mt-2 text-sm leading-6 text-gray-600">
+                    This records a full refund and removes the sale from your revenue. KASSA does not move money:
+                    return the payment to the customer yourself. A refund cannot be undone.
+                  </p>
+                  <label className="mt-4 block text-sm font-medium text-gray-700">
+                    Reason
+                    <input className="mt-2 w-full rounded-lg border border-gray-200 p-3 text-sm" maxLength={300}
+                      value={refundReason} onChange={(e) => setRefundReason(e.target.value)} disabled={busy}
+                      placeholder="For example: wrong item sold"/>
+                  </label>
+                  <label className="mt-4 flex items-start gap-2 text-sm text-gray-700">
+                    <input type="checkbox" className="mt-1" checked={restock} disabled={busy}
+                      onChange={(e) => setRestock(e.target.checked)}/>
+                    <span>Return the items to stock. Untick this if the goods are damaged or were not returned.</span>
+                  </label>
+                  <div className="mt-5 flex gap-3">
+                    <button type="button" disabled={busy} onClick={() => void submitRefund()}
+                      className="rounded-lg bg-red-700 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">
+                      {busy ? "Recording..." : "Record refund"}
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => setRefunding(false)}
+                      className="rounded-lg border border-gray-200 px-5 py-3 text-sm">Keep sale</button>
+                  </div>
+                </section>
               )}
             </>
           )}

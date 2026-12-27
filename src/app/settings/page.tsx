@@ -100,6 +100,7 @@ export default function SettingsPage() {
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [discountLimit, setDiscountLimit] = useState("10");
   const [accountsResult, setAccountsResult] = useState<{ businessId: string; accounts: MerchantBankAccount[] } | null>(null);
   const merchantAccounts = accountsResult?.businessId === context?.businessId ? accountsResult?.accounts ?? [] : [];
   const accountsLoading = !!context && accountsResult?.businessId !== context.businessId;
@@ -152,6 +153,7 @@ export default function SettingsPage() {
       branchAddress: record.branchAddress,
       branchPhone: record.branchPhone,
     });
+    setDiscountLimit(String(record.maxDiscountPercent ?? 10));
     setError("");
   }).catch(cause => {
     setError(cause instanceof Error ? cause.message : "Unable to load settings.");
@@ -186,6 +188,23 @@ export default function SettingsPage() {
       setSuccess("Business profile saved to Kassa.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save business settings.");
+    } finally { setSaving(false); }
+  }
+
+  async function saveDiscountLimit() {
+    if (!context || saving || loading || !isOwner) return;
+    const percent = Number(discountLimit);
+    if (!/^\d{1,3}$/.test(discountLimit.trim()) || !Number.isInteger(percent) || percent < 0 || percent > 100) {
+      setError("Enter a whole number from 0 to 100 for the discount limit."); return;
+    }
+    setSaving(true); setError(""); setSuccess("");
+    try {
+      const updated = await updateBusinessSettings(context.businessId, { maxDiscountPercent: percent });
+      setSettings(updated);
+      setDiscountLimit(String(updated.maxDiscountPercent));
+      setSuccess("Staff discount limit saved.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the discount limit.");
     } finally { setSaving(false); }
   }
 
@@ -454,6 +473,30 @@ export default function SettingsPage() {
                     {saving && <Loader2 size={16} className="animate-spin"/>} {saving ? "Saving..." : "Save changes"}
                   </button>
                 </section>
+                {isOwner && (
+                  <section className={cardClass}>
+                    <h3 className="text-base font-semibold text-gray-900">Staff discount limit</h3>
+                    <p className="mt-2 text-sm leading-6 text-gray-600">
+                      Only staff whose role includes &ldquo;Apply discounts&rdquo; can discount a sale, and never by more
+                      than this percentage of the subtotal. You are not limited. Grant the permission under
+                      Staff &amp; Branches, Roles &amp; Permissions.
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-end gap-3">
+                      <label className="block text-sm font-medium text-gray-700">
+                        Maximum staff discount (%)
+                        <div className="mt-2 w-32">
+                          <input type="number" min={0} max={100} step={1} inputMode="numeric"
+                            disabled={loading || saving || !context} className={fieldClass}
+                            value={discountLimit} onChange={(e) => setDiscountLimit(e.target.value)}/>
+                        </div>
+                      </label>
+                      <button type="button" onClick={() => void saveDiscountLimit()} disabled={loading || saving || !context}
+                        className="inline-flex items-center justify-center rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50">
+                        Save limit
+                      </button>
+                    </div>
+                  </section>
+                )}
                 <section className={cardClass}>
                   <h3 className="text-base font-semibold text-gray-900">Payment setup</h3>
                   <p className="mt-2 text-sm leading-6 text-gray-600">

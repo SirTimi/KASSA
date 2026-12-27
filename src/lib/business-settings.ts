@@ -14,6 +14,8 @@ export type BusinessSettings = {
   settlementBankName: string | null;
   settlementAccountLast4: string | null;
   payoutVerified: false;
+  /** Highest discount (percent of subtotal) staff may give. The owner is not limited. */
+  maxDiscountPercent: number;
 };
 
 export function getBusinessSettings(businessId: string, branchId: string): Promise<BusinessSettings> {
@@ -26,7 +28,7 @@ export function getBusinessSettings(businessId: string, branchId: string): Promi
 export async function updateBusinessSettings(
   businessId: string,
   changes: Partial<Pick<BusinessSettings,
-    "businessName" | "businessType" | "branchId" | "branchAddress" | "branchPhone" | "payoutSchedule">>,
+    "businessName" | "businessType" | "branchId" | "branchAddress" | "branchPhone" | "payoutSchedule" | "maxDiscountPercent">>,
 ): Promise<BusinessSettings> {
   let response: Response;
   try {

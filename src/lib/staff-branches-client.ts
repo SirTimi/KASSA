@@ -122,6 +122,24 @@ export async function updateStaff(
   }
   return body;
 }
+/** Ends this person's access to the business. Their past sales stay on record. */
+export async function removeStaff(businessId: string, memberId: string): Promise<{ removed: boolean }> {
+  let response: Response;
+  try {
+    response = await fetch("/api/staff-branches/members/" + encodeURIComponent(memberId), {
+      method: "DELETE", headers: { "Content-Type": "application/json" },
+      credentials: "same-origin", body: JSON.stringify({ businessId }),
+    });
+  } catch { throw new Error("Cannot reach Kassa. Check your connection."); }
+  const body: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = body && typeof body === "object" && "message" in body
+      ? (body as { message: unknown }).message : null;
+    throw new Error(typeof message === "string" ? message :
+      Array.isArray(message) ? message.join(". ") : "Unable to remove this staff member");
+  }
+  return body as { removed: boolean };
+}
 export function previewInvitation(token: string) {
   return inventoryFetch<InvitationPreview>(
     "/api/staff-branches/invitations/preview?" + new URLSearchParams({ token }),

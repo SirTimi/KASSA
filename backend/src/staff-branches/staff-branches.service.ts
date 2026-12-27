@@ -479,6 +479,32 @@ export class StaffBranchesService {
     return updated;
   }
 
+  // Removing the membership is what ends access: every business request
+  // checks it, so the person's login stops working for this business at once.
+  // Their past sales stay on record under their name.
+  async removeStaff(userId: string, membershipId: string, businessId: string) {
+    await this.canManageStaff(userId, businessId);
+    const member = await this.prisma.businessMembership.findFirst({
+      where: { id: membershipId, businessId },
+      include: { role: { select: { name: true } } },
+    });
+    if (!member) throw new NotFoundException('Staff member not found');
+    if (member.userId === userId) throw new ForbiddenException('You cannot remove yourself from the business');
+    if (member.role.name === 'Owner') throw new ForbiddenException('Cannot remove the business owner');
+    try {
+      // A staff manager may not remove someone whose role holds more than their own.
+      await this.canAssignRole(userId, businessId, member.roleId);
+    } catch (cause) {
+      if (cause instanceof ForbiddenException) {
+        throw new ForbiddenException('You cannot remove staff whose role has permissions beyond your own');
+      }
+      throw cause;
+    }
+    const removed = await this.prisma.businessMembership.deleteMany({ where: { id: member.id, businessId } });
+    if (removed.count !== 1) throw new NotFoundException('Staff member not found');
+    return { removed: true };
+  }
+
   async revoke(userId: string, businessId: string, invitationId: string) {
     await this.canManageStaff(userId, businessId);
     const result = await this.prisma.staffInvitation.updateMany({
