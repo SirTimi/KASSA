@@ -7,7 +7,7 @@ type RouteContext = { params: Promise<{ action: string }> };
 
 export async function POST(request: NextRequest, { params }: RouteContext) {
   const { action } = await params;
-  if (!["register", "login", "register-invite", "forgot-password", "reset-password", "send-email-code", "verify-email"].includes(action)) {
+  if (!["register", "login", "register-invite", "forgot-password", "reset-password", "send-email-code", "verify-email", "signup-verify"].includes(action)) {
     return NextResponse.json({ message: "Not found" }, { status: 404 });
   }
   const invalid = validateJsonRequest(request);
@@ -28,7 +28,8 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
     }
     const backendPath = action === "register-invite"
-      ? "/staff-branches/invitations/register" : "/auth/" + action;
+      ? "/staff-branches/invitations/register"
+      : action === "signup-verify" ? "/auth/signup/verify" : "/auth/" + action;
     const { status, body } = await forwardToBackend(backendPath, { method: "POST", body: input, timeoutMs: 30_000 });
     if (status < 200 || status >= 300) {
       return NextResponse.json(body, { status });
@@ -45,6 +46,11 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return NextResponse.json({ message: "Authentication response was incomplete." }, { status: 502 });
+    }
+    // With email verification on, sign-up creates no session until the emailed
+    // code is confirmed. There is nothing to store in cookies yet.
+    if (action === "register" && (body as Record<string, unknown>).pendingVerification === true) {
+      return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
     }
     const { accessToken, expiresInSeconds, refreshToken, refreshExpiresInSeconds, ...safeBody } =
       body as Record<string, unknown>;

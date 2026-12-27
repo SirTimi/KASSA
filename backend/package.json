@@ -54,5 +54,12 @@
     "prisma": "^7.0.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.0"
+  },
+  "overrides": {
+    "effect": "3.22.6",
+    "mysql2": "^3.27.0",
+    "@nestjs/cli": {
+      "glob": "^14.0.9"
+    }
   }
 }

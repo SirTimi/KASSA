@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -35,6 +35,61 @@ export default function SignUpPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const inFlight = useRef(false);
+  // Set when the server is waiting for the emailed code before it signs anyone in.
+  const [pending, setPending] = useState<{ fullName: string; email: string; phone?: string; password: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [notice, setNotice] = useState("");
+  const [resendAt, setResendAt] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!resendAt) return;
+    const update = () => setSeconds(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendAt]);
+
+  function finishSignUp() {
+    // Business details are collected by onboarding. Never reuse a previous
+    // account's draft business information on this device.
+    try { sessionStorage.removeItem("kassa_onboarding_prefill"); } catch { /* Storage may be unavailable. */ }
+    router.replace("/onboarding");
+  }
+
+  async function confirmCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current || !pending || !/^\d{6}$/.test(code)) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError("");
+    try {
+      await kassaPost("/api/auth/signup-verify", { email: pending.email, password: pending.password, code });
+      finishSignUp();
+    } catch (cause) {
+      setError(cause instanceof KassaRequestError && cause.status < 500 ? cause.message : "Could not confirm your email. Try again.");
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function resendCode() {
+    if (inFlight.current || !pending || seconds > 0) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError("");
+    try {
+      // Sending the same details again is how a new code is requested.
+      await kassaPost("/api/auth/register", pending);
+      setNotice("If a new code was due, it is on its way. Check your inbox and spam folder.");
+      setResendAt(Date.now() + 60_000);
+    } catch (cause) {
+      setError(cause instanceof KassaRequestError && cause.status < 500 ? cause.message : "Could not send a new code. Try again in a minute.");
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,9 +111,19 @@ export default function SignUpPage() {
     setSubmitting(true);
     setError("");
     try {
-      const registration = await kassaPost<{ emailVerificationRequired?: boolean }>("/api/auth/register", { fullName, email, phone: phone || undefined, password });
-      // Business details are collected by onboarding. Never reuse a previous
-      // account's draft business information on this device.
+      const details = { fullName, email, phone: phone || undefined, password };
+      const registration = await kassaPost<{ emailVerificationRequired?: boolean; pendingVerification?: boolean; message?: string }>("/api/auth/register", details);
+      if (registration.pendingVerification) {
+        // No account is signed in yet. The password stays in this page's memory
+        // only, because it is needed together with the code to finish.
+        setPending(details);
+        setCode("");
+        setNotice(registration.message ?? "Enter the 6-digit code we sent to your email.");
+        setResendAt(Date.now() + 60_000);
+        inFlight.current = false;
+        setSubmitting(false);
+        return;
+      }
       try { sessionStorage.removeItem("kassa_onboarding_prefill"); } catch { /* Storage may be unavailable. */ }
       if (registration.emailVerificationRequired) window.location.replace("/verify-email?send=1");
       else router.replace("/onboarding");
@@ -84,11 +149,39 @@ export default function SignUpPage() {
 
         <div className={styles.formContainer}>
           <div className={styles.intro}>
-            <h1>Create your KASSA account</h1>
-            <p>Manage your sales, stock and team in one place. Set up your business after signup.</p>
+            <h1>{pending ? "Confirm your email" : "Create your KASSA account"}</h1>
+            <p>{pending
+              ? "One more step: enter the code we emailed you, then set up your business."
+              : "Manage your sales, stock and team in one place. Set up your business after signup."}</p>
           </div>
 
-          <form className={styles.form} onSubmit={handleSubmit} aria-busy={submitting}>
+          {pending && (
+            <form className={styles.form} onSubmit={confirmCode} aria-busy={submitting}>
+              <p role="status" className={styles.hint} style={{ margin: 0, fontSize: 14 }}>{notice}</p>
+              <Field label="6-digit code" id="signupCode" name="signupCode" inputMode="numeric" autoComplete="one-time-code"
+                placeholder="000000" maxLength={6} required value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                icon={<Lock size={18} strokeWidth={1.7} />} />
+              {error && <p className={styles.error} role="alert">{error}</p>}
+              <button type="submit" className={styles.submit} disabled={submitting || code.length !== 6}>
+                {submitting ? "Checking…" : "Confirm email"}
+                {!submitting && <ArrowRight size={18} aria-hidden="true" />}
+              </button>
+              <p className={styles.signIn}>
+                <button type="button" onClick={() => void resendCode()} disabled={submitting || seconds > 0}
+                  style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "inherit", textDecoration: "underline", cursor: "pointer" }}>
+                  {seconds > 0 ? "Send a new code in " + seconds + "s" : "Send a new code"}
+                </button>
+                {" · "}
+                <button type="button" onClick={() => { setPending(null); setError(""); setNotice(""); }} disabled={submitting}
+                  style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "inherit", textDecoration: "underline", cursor: "pointer" }}>
+                  Use a different email
+                </button>
+              </p>
+              <p className={styles.signIn}>Already have an account? <Link href="/login">Log in</Link></p>
+            </form>
+          )}
+          <form className={styles.form} onSubmit={handleSubmit} aria-busy={submitting} style={pending ? { display: "none" } : undefined}>
             <Field label="Full name" id="fullName" name="fullName" placeholder="e.g. Ada Okafor" autoComplete="name" maxLength={120} required icon={<User size={18} strokeWidth={1.7} />} />
             <div className={styles.contactRow}>
               <Field label="Email address" id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} required icon={<Mail size={18} strokeWidth={1.7} />} />

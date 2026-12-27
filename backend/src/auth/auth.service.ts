@@ -10,7 +10,8 @@ import { DeleteAccountDto } from './dto/delete-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-recovery.dto';
 import { recoveryConfig, sendRecoveryEmail } from './recovery-email';
-import { requiresEmailVerification, verificationEnabled, sendEmailCode, verifyEmailCode } from './email-verification';
+import { requiresEmailVerification, verificationEnabled, sendEmailCode, sendSignupNotice, verifyEmailCode } from './email-verification';
+import { ConfirmSignupDto } from './dto/confirm-signup.dto';
 
 const ACCESS_TOKEN_SECONDS = 15 * 60;
 const REMEMBER_DAYS = 30;
@@ -72,7 +73,18 @@ export class AuthService {
     return this.resultFor(user);
   }
 
+  // Checked in place of a real password when no account exists, so "no such
+  // email" takes as long to answer as "wrong password".
+  private timingHash: Promise<string> | null = null;
+  private placeholderHash(): Promise<string> {
+    this.timingHash ??= hash(randomBytes(24).toString('hex'), 12);
+    return this.timingHash;
+  }
+
   async register(dto: RegisterDto) {
+    // With verification on, nobody is signed in until the emailed code is
+    // entered, and the answer is the same whether or not the email is taken.
+    if (verificationEnabled()) return this.registerUnconfirmed(dto);
     const email = dto.email.trim().toLowerCase();
     const passwordHash = await hash(dto.password, 12);
     try {
@@ -95,11 +107,100 @@ export class AuthService {
     }
   }
 
+  /**
+   * Sign-up while email verification is on. The caller always gets the same
+   * answer and no session:
+   *  - a new email: the account is created unconfirmed and a code is sent;
+   *  - an unfinished sign-up (never confirmed, no business): the newest attempt
+   *    replaces its details and a code is sent, so an abandoned or hostile
+   *    earlier attempt cannot leave its own password on the account;
+   *  - an established account: nothing changes and its owner is told by email.
+   */
+  private async registerUnconfirmed(dto: RegisterDto) {
+    const email = dto.email.trim().toLowerCase();
+    const passwordHash = await hash(dto.password, 12);
+    const answer = {
+      pendingVerification: true, emailVerificationRequired: true, email,
+      message: 'Enter the 6-digit code we sent to ' + email + ' to finish creating your account. ' +
+        'If you already have an account, sign in instead.',
+    };
+    const find = () => this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true, passwordHash: true, emailVerifiedAt: true, emailVerificationRequired: true,
+        _count: { select: { memberships: true } } },
+    });
+    let existing = await find();
+    // The same amount of password work happens on every path.
+    const samePassword = await compare(dto.password, existing?.passwordHash ?? await this.placeholderHash());
+    let userId = existing?.id ?? null;
+    if (!existing) {
+      try {
+        const created = await this.prisma.user.create({
+          data: { email, passwordHash, fullName: dto.fullName.trim(), phone: dto.phone?.trim() || null, emailVerificationRequired: true },
+          select: { id: true },
+        });
+        userId = created.id;
+      } catch (error: unknown) {
+        if ((error as { code?: string })?.code !== 'P2002') throw error;
+        existing = await find(); // two sign-ups for the same email arrived together
+        userId = existing?.id ?? null;
+      }
+    }
+    if (existing) {
+      const established = existing.emailVerifiedAt !== null || !existing.emailVerificationRequired ||
+        existing._count.memberships > 0;
+      if (established) {
+        await sendSignupNotice(this.prisma, existing.id);
+        return answer;
+      }
+      if (!samePassword) {
+        const account = existing.id;
+        await this.prisma.$transaction(async (tx) => {
+          const replaced = await tx.user.updateMany({
+            where: { id: account, emailVerifiedAt: null, memberships: { none: {} } },
+            data: { passwordHash, fullName: dto.fullName.trim(), phone: dto.phone?.trim() || null,
+              authVersion: { increment: 1 }, emailCodeHash: null, emailCodeExpiresAt: null },
+          });
+          if (replaced.count === 1) await tx.authSession.deleteMany({ where: { userId: account } });
+        });
+      }
+    }
+    if (userId) {
+      // A cooldown or a mail failure must not change the answer; the person can ask again.
+      try { await sendEmailCode(this.prisma, userId); } catch { /* same answer either way */ }
+    }
+    return answer;
+  }
+
+  /** Completes a pending sign-up: the email, the password chosen at sign-up and the emailed code. */
+  async confirmSignup(dto: ConfirmSignupDto) {
+    if (!verificationEnabled()) throw new ForbiddenException('Email verification is not enabled.');
+    const invalid = () => new BadRequestException(
+      'That code or password is not right, or the code has expired. Send a new code and try again.');
+    const user = await this.prisma.user.findUnique({ where: { email: dto.email.trim().toLowerCase() } });
+    const passwordOk = await compare(dto.password, user?.passwordHash ?? await this.placeholderHash());
+    if (!user || !passwordOk || user.email.endsWith('@accounts.invalid')) throw invalid();
+    // Only an account still waiting for its code can be finished here; everyone else signs in normally.
+    if (!requiresEmailVerification(user)) throw invalid();
+    try {
+      await verifyEmailCode(this.prisma, user.id, dto.code);
+    } catch (cause) {
+      if (cause instanceof BadRequestException) throw invalid();
+      throw cause;
+    }
+    return {
+      ...await this.resultFor({ id: user.id, email: user.email, fullName: user.fullName, phone: user.phone }, false, user.authVersion),
+      emailVerificationRequired: false,
+    };
+  }
+
   async login(dto: LoginDto) {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email.trim().toLowerCase() },
     });
-    if (!user || !(await compare(dto.password, user.passwordHash))) {
+    // The password check runs even when there is no such account, so the two cases take the same time.
+    const passwordOk = await compare(dto.password, user?.passwordHash ?? await this.placeholderHash());
+    if (!user || !passwordOk) {
       throw new UnauthorizedException('Invalid email or password');
     }
     return this.resultFor({

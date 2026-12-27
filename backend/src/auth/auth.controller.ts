@@ -8,6 +8,7 @@ import { RefreshSessionDto } from './dto/refresh-session.dto';
 import { RegisterDto } from './dto/register.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import { ConfirmSignupDto } from './dto/confirm-signup.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-recovery.dto';
 import { VerifyEmailDto } from './dto/email-verification.dto';
 import { ALLOW_UNVERIFIED_EMAIL } from './email-verification';
@@ -23,6 +24,13 @@ export class AuthController {
   @ApiOperation({ summary: 'Register a new merchant user' })
   register(@Body() dto: RegisterDto) {
     return this.auth.register(dto);
+  }
+
+  @Post('signup/verify')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @ApiOperation({ summary: 'Finish a sign-up that is waiting for its email code, and sign in' })
+  confirmSignup(@Body() dto: ConfirmSignupDto) {
+    return this.auth.confirmSignup(dto);
   }
 
   @Post('login')

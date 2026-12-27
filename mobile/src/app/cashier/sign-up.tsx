@@ -54,7 +54,7 @@ export default function SignUp() {
   const registered = useRef<Pick<MerchantRegistration, 'email' | 'password'> | null>(null);
   const [accountCreated, setAccountCreated] = useState(false);
   // Set when the server asks the new owner to confirm their email before setup continues.
-  const [verification, setVerification] = useState<{ token: string; email: string } | null>(null);
+  const [verification, setVerification] = useState<{ token: string | null; email: string; details?: MerchantRegistration } | null>(null);
 
   // Account creation is the entry screen. The four screenshots follow in order.
   const [step, setStep] = useState(0);
@@ -183,9 +183,15 @@ export default function SignUp() {
     setNotice('');
     try {
       if (!registered.current) {
-        await registerMerchantUser(details);
+        const outcome = await registerMerchantUser(details);
         registered.current = { email: details.email, password: details.password };
         setAccountCreated(true);
+        if (outcome.pendingVerification) {
+          // Nobody is signed in yet. Setup carries on once the emailed code is entered.
+          setVerification({ token: null, email: details.email, details });
+          setNotice('Confirm your email to finish setting up your business.');
+          return;
+        }
       }
       await onboardMerchantBusiness(details);
       const scopes = await session.signIn(details.email, details.password);
@@ -215,6 +221,9 @@ export default function SignUp() {
       : 'A few details before you start taking sales.'}
     nav={false} back={false} showPreviewLabel={false} loginSizedBrand>
     <EmailCodeModal accessToken={verification?.token ?? null} email={verification?.email ?? ''}
+      signup={verification?.details
+        ? { password: verification.details.password, resend: () => registerMerchantUser(verification.details!) }
+        : null}
       onClose={() => setVerification(null)}
       onVerified={() => { setVerification(null); void submit(); }}/>
     {step > 0 && <View style={s.progress} accessibilityLabel={'Business setup step ' + step + ' of 4'}>

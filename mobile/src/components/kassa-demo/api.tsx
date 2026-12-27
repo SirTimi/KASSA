@@ -135,13 +135,25 @@ export async function requestPasswordReset(email: string): Promise<{ message: st
 
 // The server's existing registration and onboarding endpoints are authoritative.
 // Do not send KASSA passwords to any third-party identity provider.
-export async function registerMerchantUser(details: MerchantRegistration): Promise<void> {
-  await http('auth/register', undefined, {
+/**
+ * Creates the owner's account. With email verification on, the server signs
+ * nobody in yet: it emails a code and reports `pendingVerification`. Calling
+ * this again with the same details is also how a new code is requested.
+ */
+export async function registerMerchantUser(details: MerchantRegistration): Promise<{ pendingVerification: boolean }> {
+  const result = await http<{ pendingVerification?: boolean } | null>('auth/register', undefined, {
     fullName: details.fullName.trim(),
     email: details.email.trim().toLowerCase(),
     password: details.password,
     ...(details.phone?.trim() ? { phone: details.phone.trim() } : {}),
   });
+  return { pendingVerification: result?.pendingVerification === true };
+}
+
+/** Finishes a pending sign-up with the emailed code and the password chosen at sign-up. */
+export function confirmSignupCode(email: string, password: string, code: string) {
+  return http<{ accessToken: string }>('auth/signup/verify', undefined,
+    { email: email.trim().toLowerCase(), password, code }, 'POST');
 }
 
 // Can be retried after a network interruption without creating another account
