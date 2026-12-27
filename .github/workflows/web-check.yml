@@ -31,6 +31,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install exact dependencies
         run: npm ci
+      - name: Lint
+        run: npx eslint
       - name: Remembered session regression tests
         run: node --test tests/session-refresh.test.cjs
       - name: TypeScript and production build

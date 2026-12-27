@@ -8,7 +8,7 @@ export default function PrivacyPage() {
   return <LegalPage title="Privacy Policy" description="How we collect, use, protect and retain information when you use KASSA on the web and mobile.">
     <h2>1. Who we are</h2>
     <p>KASSA is a retail and business management service provided by E15 Technologies Limited, Nigeria. This policy covers kassa.com.ng, the KASSA mobile app and associated services. For questions about personal data, contact <LegalContact/>.</p>
-    <p>We determine how account, service administration and security data are processed. A merchant generally determines why and how its staff, customer and business records are collected; we process those records to provide the merchant's service. Merchants must provide their own appropriate privacy notices and lawful basis for collecting customer and staff data.</p>
+    <p>We determine how account, service administration and security data are processed. A merchant generally determines why and how its staff, customer and business records are collected; we process those records to provide the merchant&apos;s service. Merchants must provide their own appropriate privacy notices and lawful basis for collecting customer and staff data.</p>
     <h2>2. Information we process</h2>
     <ul>
       <li>Account information: name, email, optional telephone number, login credentials (passwords are stored as hashes), session and account verification information.</li>
@@ -23,7 +23,7 @@ export default function PrivacyPage() {
     <h2>4. Why we use data and lawful bases</h2>
     <p>We use information to create and administer accounts, authenticate users, manage roles, record sales and stock, provide reports, process subscription payments, synchronise data, respond to support requests, prevent abuse, maintain service security and comply with legal obligations. Depending on the purpose, processing is necessary to perform our agreement, comply with law, pursue legitimate interests that do not override your rights, or based on consent where required. You can withdraw consent for processing that relies on consent.</p>
     <h2>5. Payments and recipients</h2>
-    <p>KASSA records merchant payments but does not receive or settle customers' funds on behalf of merchants. Customers pay merchants directly. Where enabled, our subscription payment provider (Monnify) processes KASSA software subscription payments through its hosted checkout. KASSA receives payment references and results, not the card details entered at hosted checkout. Historical payment records may reference Paystack.</p>
+    <p>KASSA records merchant payments but does not receive or settle customers&apos; funds on behalf of merchants. Customers pay merchants directly. Where enabled, our subscription payment provider (Monnify) processes KASSA software subscription payments through its hosted checkout. KASSA receives payment references and results, not the card details entered at hosted checkout. Historical payment records may reference Paystack.</p>
     <p>Data is shared as needed with authorised business owners and staff, cloud hosting/database/storage providers (Google Cloud), email delivery services, payment providers for subscription processing, and service/support personnel. We may disclose information to competent authorities where legally required. We do not use merchant records for advertising sales. Device and service providers may process technical information under their own applicable policies.</p>
     <h2>6. Security and international processing</h2>
     <p>We use HTTPS, password hashing, authenticated access, role and business-level authorisation and private document storage for relevant services. No system is completely secure. Keep your password private and restrict access to devices containing business records.</p>
@@ -37,6 +37,6 @@ export default function PrivacyPage() {
     <h2>9. Children and updates</h2>
     <p>KASSA is intended for business use by adults and authorised business personnel, not as a service directed to children. Contact us if you believe a child has provided personal information improperly. We may revise this policy as the service or law changes and publish the updated version here.</p>
     <h2>10. Contact</h2>
-    <p>E15 Technologies Limited, Novare Central, Wuse Zone 5, Abuja, Nigeria. Email <LegalContact/> or use KASSA's signed-in support feature. Do not send passwords or full payment card details in a support request.</p>
+    <p>E15 Technologies Limited, Novare Central, Wuse Zone 5, Abuja, Nigeria. Email <LegalContact/> or use KASSA&apos;s signed-in support feature. Do not send passwords or full payment card details in a support request.</p>
   </LegalPage>;
 }

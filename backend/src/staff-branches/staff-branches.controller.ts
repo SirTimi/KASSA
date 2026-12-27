@@ -90,6 +90,15 @@ export class StaffBranchesController {
     return this.service.updateStaff(req.userId, id, dto);
   }
 
+  @Delete('setup-drafts/:draftId')
+  @UseGuards(AccessTokenGuard) @ApiBearerAuth()
+  @ApiOperation({ summary: 'Remove a person listed during business setup from the to-invite list' })
+  removeSetupDraft(@Req() req: AuthenticatedRequest,
+                   @Param('draftId', ParseUUIDPipe) id: string,
+                   @Body() dto: BusinessScopeDto) {
+    return this.service.removeSetupDraft(req.userId, dto.businessId, id);
+  }
+
   @Delete('members/:membershipId')
   @UseGuards(AccessTokenGuard) @ApiBearerAuth()
   @ApiOperation({ summary: 'Remove a staff member from the business; their login stops working for it immediately' })

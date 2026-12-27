@@ -12,6 +12,10 @@ on:
       - '.github/workflows/mobile-check.yml'
   workflow_dispatch:
 
+# The checks only read the code; they never need to write to the repository.
+permissions:
+  contents: read
+
 jobs:
   mobile:
     runs-on: ubuntu-latest
@@ -28,6 +32,10 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - name: Install exact dependencies
         run: npm ci
+      - name: Lint
+        run: npx eslint .
+      - name: Logic tests
+        run: npm test
       - name: TypeScript validation
         id: typecheck
         continue-on-error: true

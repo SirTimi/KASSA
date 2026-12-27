@@ -19,6 +19,6 @@ export default function DeleteAccountPage() {
     <AccountDeletionForm/>
     <h2>What is deleted and what is retained?</h2>
     <p>Self-service closure permanently disables login, revokes sessions, replaces the original account name and email, and clears the phone and recovery/verification information. It is not reversible. The associated account identifier, business records, financial transactions, disputes, support and audit records may be retained where necessary for accounting, legal obligations, security, fraud prevention or record integrity. Backups expire according to their applicable retention lifecycle. Local offline copies and exported files may remain on your devices.</p>
-    <p>To request deletion of any remaining personal information, use the email request above. We assess associated records and remove information no longer necessary, subject to legal and other legitimate retention needs. Closing a login does not delete other users' data or an entire merchant business. See our <Link href="/privacy">Privacy Policy</Link> for details.</p>
+    <p>To request deletion of any remaining personal information, use the email request above. We assess associated records and remove information no longer necessary, subject to legal and other legitimate retention needs. Closing a login does not delete other users&apos; data or an entire merchant business. See our <Link href="/privacy">Privacy Policy</Link> for details.</p>
   </LegalPage>;
 }

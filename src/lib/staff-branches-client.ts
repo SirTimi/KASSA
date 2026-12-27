@@ -21,10 +21,13 @@ export type RoleRecord = {
   id: string; name: string; description: string; staff: number;
   isSystem: boolean; permissions: string[]; access: string;
 };
+/** A person the owner listed during business setup but has not invited yet. */
+export type SetupDraft = { id: string; fullName: string; roleName: string; phone: string | null };
 export type StaffSummary = {
   staff: StaffRecord[];
   branches: BranchRecord[];
   roles: RoleRecord[];
+  setupDrafts?: SetupDraft[];
 };
 export type InvitationPreview = {
   businessName: string; fullName: string; email: string;
@@ -123,6 +126,17 @@ export async function updateStaff(
   return body;
 }
 /** Ends this person's access to the business. Their past sales stay on record. */
+export async function removeSetupDraft(businessId: string, draftId: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch("/api/staff-branches/setup-drafts/" + encodeURIComponent(draftId), {
+      method: "DELETE", headers: { "Content-Type": "application/json" },
+      credentials: "same-origin", body: JSON.stringify({ businessId }),
+    });
+  } catch { throw new Error("Cannot reach Kassa. Check your connection."); }
+  if (!response.ok && response.status !== 404) throw new Error("Unable to update the list.");
+}
+
 export async function removeStaff(businessId: string, memberId: string): Promise<{ removed: boolean }> {
   let response: Response;
   try {

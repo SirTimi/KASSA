@@ -83,7 +83,7 @@ function DashboardPreview({ compact = false }: { compact?: boolean }) {
       <div className={styles.previewMain}>
         <div className={styles.previewTop}><div><strong>Business overview</strong><small>Main branch</small></div><span>Sample data</span></div>
         <div className={styles.previewStats}>
-          <div><small>Today's sales</small><strong>₦248,500</strong></div>
+          <div><small>Today&apos;s sales</small><strong>₦248,500</strong></div>
           <div><small>Gross profit</small><strong>₦76,400</strong></div>
         </div>
         <div className={styles.previewChart}>

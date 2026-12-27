@@ -137,6 +137,11 @@ export class StaffBranchesService {
         permissions: role.permissions,
         access: role.name === 'Owner' ? 'Full access' : 'Custom',
       })),
+      // People the owner listed during business setup but has not invited yet.
+      setupDrafts: await this.prisma.staffOnboardingDraft.findMany({
+        where: { businessId }, orderBy: { createdAt: 'asc' }, take: 100,
+        select: { id: true, fullName: true, roleName: true, phone: true },
+      }),
     };
   }
 
@@ -517,6 +522,14 @@ export class StaffBranchesService {
     }
     const removed = await this.prisma.businessMembership.deleteMany({ where: { id: member.id, businessId } });
     if (removed.count !== 1) throw new NotFoundException('Staff member not found');
+    return { removed: true };
+  }
+
+  /** Clears a setup draft once the person has been invited or is no longer needed. */
+  async removeSetupDraft(userId: string, businessId: string, draftId: string) {
+    await this.canManageStaff(userId, businessId);
+    const removed = await this.prisma.staffOnboardingDraft.deleteMany({ where: { id: draftId, businessId } });
+    if (removed.count !== 1) throw new NotFoundException('That entry no longer exists');
     return { removed: true };
   }
 

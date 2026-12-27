@@ -1,3 +1,11 @@
 node_modules/
 .next/
 .env.local
+
+# Local environment files: never commit secrets. Only the examples are tracked.
+.env
+.env.*
+!.env.example
+
+# Build caches
+*.tsbuildinfo

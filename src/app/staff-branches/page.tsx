@@ -10,8 +10,8 @@ import {
 } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import {
-  createInvitation, getStaffSummary, revokeInvitation, staffContext, updateStaff, staffPatch, deleteRole, removeStaff,
-  type BranchRecord, type RoleRecord, type StaffRecord, type StaffSummary,
+  createInvitation, getStaffSummary, revokeInvitation, staffContext, updateStaff, staffPatch, deleteRole, removeSetupDraft, removeStaff,
+  type BranchRecord, type RoleRecord, type SetupDraft, type StaffRecord, type StaffSummary,
 } from "@/lib/staff-branches-client";
 import { inviteLink as buildInviteLink } from "@/lib/invite-token";
 
@@ -158,6 +158,11 @@ export default function StaffBranchPage() {
         branchId: inviteForm.branch, message: inviteForm.message.trim(),
       });
       setInviteLink(buildInviteLink(window.location.origin, result.token));
+      if (inviteDraftId) {
+        // The person is now invited, so their setup entry has done its job.
+        await removeSetupDraft(businessId, inviteDraftId).catch(() => undefined);
+        setInviteDraftId(null);
+      }
       setInviteFormOpen(false);
       setInviteForm({ fullName: "", email: "", role: "", branch: "", message: "" });
       setToast("Invitation created. Copy the link to share it.");
@@ -177,6 +182,27 @@ export default function StaffBranchPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to cancel invitation.");
     }
+  }
+
+  // People typed in during business setup. "Invite" opens the invitation form
+  // with their name and role filled in; the entry is cleared once it is used.
+  const [inviteDraftId, setInviteDraftId] = useState<string | null>(null);
+  function inviteFromSetup(draft: SetupDraft) {
+    setInviteDraftId(draft.id);
+    const role = data.roles.find((item) => item.name !== "Owner" && item.name.toLowerCase() === draft.roleName.toLowerCase());
+    setInviteForm((form) => ({ ...form, fullName: draft.fullName, role: role?.id ?? "" }));
+    setInviteFormOpen(true);
+    setError("");
+  }
+  async function dismissSetupDraft(draft: SetupDraft) {
+    if (!businessId || saving) return;
+    setSaving(true); setError("");
+    try {
+      await removeSetupDraft(businessId, draft.id);
+      await reload(businessId);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update the list.");
+    } finally { setSaving(false); }
   }
 
   async function removeMember(member: StaffRecord) {
@@ -437,6 +463,27 @@ export default function StaffBranchPage() {
           <section className="px-4 sm:px-6 lg:px-8">
             <h2 className="mb-1 text-xl font-semibold text-gray-900">Staff</h2>
             <p className="mb-4 text-sm text-gray-500">Manage staff members and their access.</p>
+            {(data.setupDrafts?.length ?? 0) > 0 && (
+              <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <h3 className="text-sm font-semibold text-amber-900">People you listed during setup</h3>
+                <p className="mt-1 text-xs leading-5 text-amber-900">
+                  They cannot sign in yet. Invite each one with their email address, or remove the entry.
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {data.setupDrafts!.map((draft) => (
+                    <li key={draft.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3 text-sm">
+                      <span><b>{draft.fullName}</b> · {draft.roleName}{draft.phone ? " · " + draft.phone : ""}</span>
+                      <span className="flex gap-3">
+                        <button type="button" disabled={saving} className="font-semibold text-emerald-800 disabled:opacity-50"
+                          onClick={() => inviteFromSetup(draft)}>Invite</button>
+                        <button type="button" disabled={saving} className="font-semibold text-red-700 disabled:opacity-50"
+                          onClick={() => void dismissSetupDraft(draft)}>Remove</button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="relative z-10 mb-4 flex flex-col gap-3 sm:flex-row">
               <div className="relative min-w-0 flex-1">
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>

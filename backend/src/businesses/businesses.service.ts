@@ -87,7 +87,6 @@ export class BusinessesService {
           data: {
             ...(dto.businessName !== undefined ? { name: dto.businessName.trim() } : {}),
             ...(dto.businessType !== undefined ? { type: dto.businessType.trim() || null } : {}),
-            ...(dto.payoutSchedule !== undefined ? { payoutSchedule: dto.payoutSchedule } : {}),
             ...(dto.maxDiscountPercent !== undefined ? { maxDiscountPercent: dto.maxDiscountPercent } : {}),
           },
         });
@@ -192,8 +191,8 @@ export class BusinessesService {
       throw new BadRequestException('Select a bank if an account number is supplied');
     }
 
-    const schedules = { instant: 'INSTANT', daily: 'DAILY', weekly: 'WEEKLY' } as const;
-    const payoutSchedule = schedules[dto.payoutSchedule ?? 'daily'];
+    // KASSA makes no payouts: customers pay the business directly. A payout
+    // schedule sent by an older app is accepted and ignored.
 
     // A retry after a timeout carries the same key. Return the business that
     // the first attempt created rather than making a duplicate.
@@ -209,7 +208,6 @@ export class BusinessesService {
           type: dto.businessType?.trim() || null,
           legalName: dto.registeredName?.trim() || null,
           staffCountEstimate: dto.staffCount ?? null,
-          payoutSchedule,
           settlementBankName: dto.settlementBank?.trim() || null,
           // NEVER store unverified complete bank account numbers.
           settlementAccountLast4: dto.accountNumber?.slice(-4) || null,
