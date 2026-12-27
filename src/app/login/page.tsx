@@ -7,6 +7,7 @@ import Link from "next/link";
 import styles from "../sign-up/signup.module.css";
 import loginStyles from "./login.module.css";
 import { verificationPath, needsEmailVerification } from "@/lib/email-verification";
+import { isInviteReturnPath } from "@/lib/invite-token";
 import { kassaPost } from "@/lib/kassa-client";
 import { firstPermittedPath, type BusinessAccess } from "@/lib/kassa-permissions";
 import { setOfflineActiveUser } from "@/lib/offline-sales";
@@ -98,7 +99,7 @@ export default function LoginPage() {
 
       // Invitations return staff to the one-time acceptance screen after login.
       const next = new URLSearchParams(window.location.search).get("next");
-      if (next && next.startsWith("/staff-invite?token=") && !next.includes("//")) {
+      if (isInviteReturnPath(next)) {
         // A full navigation avoids reusing pre-login Router Cache state.
         window.location.replace(next);
         return;

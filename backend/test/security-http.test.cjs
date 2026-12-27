@@ -735,3 +735,152 @@ test('sales are paged, searched, totalled and exported in the database, beyond t
   await post('/businesses/' + businessD.id + '/export', token, { sections: ['transactions', 'branches'], after: transactions.next }, 400);
   await post('/businesses/' + businessD.id + '/export', token, { sections: ['transactions'], after: saleB.id }, 400);
 }, { timeout: 120000 });
+
+// ---- Audit trail, seniority, onboarding retries, session rotation ----
+const patch = (path, token, body, status = 200) => expectStatus(path, { method: 'PATCH', token, body }, status);
+const sha = value => createHash('sha256').update(value).digest('hex');
+
+test('restocks, corrections and price edits record who made them', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner);
+  const stocker = await memberOfA('stock-keeper', ['Manage products & inventory']);
+  const outsider = await memberOfA('sales-only', ['Manage sales']);
+  const history = (token, status = 200) => get('/inventory/products/' + productA.id + '/history' + qs(scopeA()), token, status);
+  const before = await history(owner);
+
+  await post('/inventory/products/' + productA.id + '/restock', stocker.token, { ...scopeA(), quantity: 7, supplierRef: 'INV-77', note: 'Weekly delivery' });
+  const current = await stockA();
+  await post('/inventory/products/' + productA.id + '/adjust-stock', owner, { ...scopeA(), expectedStock: current, correctedStock: current - 1, reason: 'One damaged in store' });
+  const product = await prisma.product.findUnique({ where: { id: productA.id }, select: { categoryId: true, lowStockThreshold: true } });
+  const edit = extra => patch('/inventory/products/' + productA.id, owner, { ...scopeA(), categoryId: product.categoryId, name: 'Rules product', sku: 'RULES-1', sellingPrice: '1000.00', costPrice: '600.00', lowStockThreshold: product.lowStockThreshold, ...extra });
+  await edit({ name: 'Rules product' });                       // nothing about price changed
+  await edit({ sellingPrice: '1000' });                        // same price written differently
+  await edit({ sellingPrice: '1250.00' });                     // selling price up
+  await edit({ sellingPrice: '1250.00', costPrice: '650.00' }); // cost price up
+
+  const after = await history(owner);
+  const restock = after.movements.find(row => row.reason === 'RESTOCK' && row.delta === 7);
+  assert.equal(restock.by, stocker.user.fullName);
+  assert.equal(restock.reference, 'INV-77');
+  const correction = after.movements.find(row => row.reason === 'ADJUSTMENT' && row.delta === -1);
+  assert.equal(correction.by, a.user.fullName);
+  assert.equal(correction.reference, null); // the internal user id is not shown as text
+  assert.equal(after.priceChanges.length - before.priceChanges.length, 2);
+  const [costEdit, priceEdit] = after.priceChanges;
+  assert.deepEqual([Number(priceEdit.oldSellingPrice), Number(priceEdit.newSellingPrice), Number(priceEdit.oldCostPrice), Number(priceEdit.newCostPrice)], [1000, 1250, 600, 600]);
+  assert.deepEqual([Number(costEdit.oldSellingPrice), Number(costEdit.newSellingPrice), Number(costEdit.oldCostPrice), Number(costEdit.newCostPrice)], [1250, 1250, 600, 650]);
+  assert.equal(priceEdit.by, a.user.fullName);
+  await history(outsider.token, 403);
+  await history(b.accessToken, 403);
+  // Put the price back so later tests see the catalogue they expect.
+  await edit({});
+});
+
+test('a staff manager cannot move or demote staff senior to them', async () => {
+  const owner = await ownerAToken();
+  const manager = await memberOfA('junior-manager', ['Manage staff & branches', 'Manage sales']);
+  const senior = await memberOfA('senior-staff', ['Manage staff & branches', 'Manage sales', 'View reports & analytics']);
+  const junior = await memberOfA('junior-staff', ['Manage sales']);
+  const basic = await prisma.businessRole.create({ data: { businessId: businessA.id, name: 'Basic ' + suffix, permissions: ['Manage sales'] } });
+  const membership = async person => (await prisma.businessMembership.findUnique({ where: { businessId_userId: { businessId: businessA.id, userId: person.user.id } } }));
+  const seniorBefore = await membership(senior);
+  const change = (token, person, status) => membership(person).then(row => patch('/staff-branches/members/' + row.id, token, { businessId: businessA.id, roleId: basic.id, branchId: branchA.id }, status));
+
+  // The role being given is one the manager holds, so only the seniority check can stop this.
+  const refused = await change(manager.token, senior, 403);
+  assert.match(refused.message, /beyond your own/);
+  assert.equal((await membership(senior)).roleId, seniorBefore.roleId);
+  await change(manager.token, junior, 200);          // someone at or below the manager's level is fine
+  assert.equal((await membership(junior)).roleId, basic.id);
+  await change(owner, senior, 200);                  // the owner can change anyone
+  assert.equal((await membership(senior)).roleId, basic.id);
+});
+
+test('retrying business setup with the same key returns the same business', async () => {
+  const make = async name => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: 'x' } });
+    return tokenFor(user.id);
+  };
+  const owner = await make('owner-e'), other = await make('owner-f');
+  const key = randomUUID();
+  const setup = { businessName: 'Test E ' + suffix, branches: [{ name: 'Main' }], clientRequestId: key };
+  const first = await post('/businesses/onboarding', owner, setup);
+  const retry = await post('/businesses/onboarding', owner, setup);
+  assert.equal(retry.id, first.id);
+  assert.deepEqual(retry.branches, first.branches);
+  assert.equal((await get('/businesses/mine', owner)).length, 1);
+  // The key never hands a business to anyone but its creator.
+  await post('/businesses/onboarding', other, setup, 409);
+  assert.equal((await get('/businesses/mine', other)).length, 0);
+  // Two copies sent at the same moment still make one business.
+  const racing = { businessName: 'Test G ' + suffix, branches: [{ name: 'Main' }], clientRequestId: randomUUID() };
+  const pair = await Promise.all([post('/businesses/onboarding', other, racing), post('/businesses/onboarding', other, racing)]);
+  assert.equal(pair[0].id, pair[1].id);
+  assert.equal((await get('/businesses/mine', other)).length, 1);
+  await post('/businesses/onboarding', owner, { ...setup, clientRequestId: 'not-a-uuid' }, 400);
+  // Without a key the old behaviour is unchanged (older apps).
+  await post('/businesses/onboarding', owner, { businessName: 'Second E ' + suffix, branches: [{ name: 'Main' }] });
+  assert.equal((await get('/businesses/mine', owner)).length, 2);
+});
+
+test('refresh tokens rotate; older apps keep working; a retired token ends the session', async () => {
+  const session = async (seconds = 30 * 86400) => {
+    const token = randomUUID() + randomUUID();
+    const row = await prisma.authSession.create({ data: { userId: a.user.id, tokenHash: sha(token), expiresAt: new Date(Date.now() + seconds * 1000) } });
+    return { token, id: row.id };
+  };
+  const refresh = (token, status = 201) => post('/auth/refresh', null, { refreshToken: token }, status);
+
+  // An app that ignores the replacement token (every build before this one) is unaffected.
+  const legacy = await session();
+  for (let i = 0; i < 4; i++) assert.ok((await refresh(legacy.token)).accessToken);
+
+  const s = await session();
+  const first = await refresh(s.token);
+  assert.ok(first.refreshToken && first.refreshToken !== s.token);
+  assert.equal(first.rememberMe, true);
+  assert.ok(first.refreshExpiresInSeconds > 29 * 86400);
+  // Parallel refreshes (several tabs) all receive the same replacement.
+  const parallel = await Promise.all([1, 2, 3, 4].map(() => refresh(s.token)));
+  assert.deepEqual([...new Set(parallel.map(row => row.refreshToken))], [first.refreshToken]);
+  assert.equal((await get('/auth/me', first.accessToken)).id, a.user.id);
+
+  // Using the replacement makes it current and yields the next one.
+  const burst = await Promise.all([1, 2, 3].map(() => refresh(first.refreshToken)));
+  const second = burst[0].refreshToken;
+  assert.ok(second !== first.refreshToken && second !== s.token);
+  assert.deepEqual([...new Set(burst.map(row => row.refreshToken))], [second]);
+  // A request that was already on its way with the old token is brought up to date, not logged out.
+  assert.equal((await refresh(s.token)).refreshToken, first.refreshToken);
+  const stored = await prisma.authSession.findUnique({ where: { id: s.id } });
+  assert.equal(stored.tokenHash, sha(first.refreshToken));
+  assert.equal(stored.previousTokenHash, sha(s.token));
+  assert.equal(stored.expiresAt.getTime(), (await prisma.authSession.findUnique({ where: { id: s.id } })).expiresAt.getTime());
+
+  // After the overlap, the retired token is proof that two parties hold the session: it is ended for both.
+  await prisma.authSession.update({ where: { id: s.id }, data: { previousValidUntil: new Date(Date.now() - 1000) } });
+  await refresh(s.token, 401);
+  await refresh(first.refreshToken, 401);
+  await refresh(second, 401);
+  assert.ok((await prisma.authSession.findUnique({ where: { id: s.id } })).revokedAt);
+  // Other sessions of the same user are untouched.
+  assert.ok((await refresh(legacy.token)).accessToken);
+
+  // Signing out works with whichever token the app holds, including one not yet used.
+  const out = await session();
+  const pending = (await refresh(out.token)).refreshToken;
+  await post('/auth/logout', null, { refreshToken: pending });
+  await refresh(out.token, 401);
+  await refresh(pending, 401);
+
+  // A sign-in without "Remember me" is reported as such, so the browser keeps it tab-length.
+  const short = await session(86400);
+  assert.equal((await refresh(short.token)).rememberMe, false);
+  await refresh(randomUUID() + randomUUID(), 401);
+});
+
+test('a new password must be at least 12 characters wherever it is set', async () => {
+  const token = await ownerAToken();
+  await post('/auth/change-password', token, { currentPassword: password, newPassword: 'Short-pw-1' }, 400);
+  await post('/auth/change-password', token, { currentPassword: password, newPassword: 'Eleven-ch-1' }, 400);
+});

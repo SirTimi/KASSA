@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
 import { DEFAULT_STAFF_ROLES } from '../staff-branches/default-staff-roles';
@@ -195,9 +195,16 @@ export class BusinessesService {
     const schedules = { instant: 'INSTANT', daily: 'DAILY', weekly: 'WEEKLY' } as const;
     const payoutSchedule = schedules[dto.payoutSchedule ?? 'daily'];
 
-    return this.prisma.$transaction(async (tx) => {
+    // A retry after a timeout carries the same key. Return the business that
+    // the first attempt created rather than making a duplicate.
+    const repeated = dto.clientRequestId ? await this.onboardedBefore(userId, dto.clientRequestId) : null;
+    if (repeated) return repeated;
+
+    try {
+     return await this.prisma.$transaction(async (tx) => {
       const business = await tx.business.create({
         data: {
+          onboardingRequestId: dto.clientRequestId ?? null,
           name: dto.businessName.trim(),
           type: dto.businessType?.trim() || null,
           legalName: dto.registeredName?.trim() || null,
@@ -274,7 +281,37 @@ export class BusinessesService {
         savedStaffDrafts: dto.staff?.length ?? 0,
         message: 'Business onboarded. Customer payments go directly to the business; no KASSA payouts occur.',
       };
+     });
+    } catch (error: unknown) {
+      // Two copies of the same request raced; the other one created the business.
+      if (dto.clientRequestId && (error as { code?: string })?.code === 'P2002') {
+        const existing = await this.onboardedBefore(userId, dto.clientRequestId);
+        if (existing) return existing;
+      }
+      throw error;
+    }
+  }
+
+  private async onboardedBefore(userId: string, clientRequestId: string) {
+    const business = await this.prisma.business.findUnique({
+      where: { onboardingRequestId: clientRequestId },
+      select: {
+        id: true, name: true, type: true, payoutSchedule: true,
+        branches: { select: { id: true, name: true, address: true, phone: true }, orderBy: { name: 'asc' } },
+        memberships: { where: { userId, role: { name: 'Owner' } }, select: { id: true } },
+        _count: { select: { merchantBankAccounts: true, staffDrafts: true } },
+      },
     });
+    if (!business) return null;
+    // The key only ever returns a business to the person who created it.
+    if (!business.memberships.length) throw new ConflictException('This setup request was already used. Start again.');
+    return {
+      id: business.id, name: business.name, type: business.type, payoutSchedule: business.payoutSchedule,
+      receivingAccountStatus: business._count.merchantBankAccounts ? 'OWNER_SUPPLIED_UNVERIFIED' : 'NOT_CONFIGURED',
+      branches: business.branches,
+      savedStaffDrafts: business._count.staffDrafts,
+      message: 'Business onboarded. Customer payments go directly to the business; no KASSA payouts occur.',
+    };
   }
 
   async myBusinesses(userId: string) {

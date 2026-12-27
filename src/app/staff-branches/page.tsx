@@ -13,6 +13,7 @@ import {
   createInvitation, getStaffSummary, revokeInvitation, staffContext, updateStaff, staffPatch, deleteRole, removeStaff,
   type BranchRecord, type RoleRecord, type StaffRecord, type StaffSummary,
 } from "@/lib/staff-branches-client";
+import { inviteLink as buildInviteLink } from "@/lib/invite-token";
 
 const tabs = ["Staff", "Branches", "Roles & Permissions"] as const;
 type Tab = typeof tabs[number];
@@ -156,7 +157,7 @@ export default function StaffBranchPage() {
         email: inviteForm.email.trim().toLowerCase(), roleId: inviteForm.role,
         branchId: inviteForm.branch, message: inviteForm.message.trim(),
       });
-      setInviteLink(window.location.origin + "/staff-invite?token=" + encodeURIComponent(result.token));
+      setInviteLink(buildInviteLink(window.location.origin, result.token));
       setInviteFormOpen(false);
       setInviteForm({ fullName: "", email: "", role: "", branch: "", message: "" });
       setToast("Invitation created. Copy the link to share it.");

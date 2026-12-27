@@ -1,18 +1,18 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { firstPermittedPath, loadAccess } from "@/lib/kassa-permissions";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import {
   acceptInvitation, previewInvitation, registerInvited, type InvitationPreview,
 } from "@/lib/staff-branches-client";
+import { INVITE_PATH, clearInviteToken, takeInviteToken } from "@/lib/invite-token";
 
 function InvitationContent() {
   const router = useRouter();
-  const query = useSearchParams();
-  const token = query.get("token") ?? "";
+  const [token, setToken] = useState("");
   const [invitation, setInvitation] = useState<InvitationPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [signedIn, setSignedIn] = useState(false);
@@ -20,12 +20,14 @@ function InvitationContent() {
   const [saving, setSaving] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const next = "/staff-invite?token=" + encodeURIComponent(token);
-  const signInUrl = "/login?next=" + encodeURIComponent(next);
+  // The token is kept in this tab, so the sign-in address never contains it.
+  const signInUrl = "/login?next=" + encodeURIComponent(INVITE_PATH);
 
   useEffect(() => {
     let active = true;
     async function load() {
+      const token = takeInviteToken();
+      setToken(token);
       if (!token) {
         setError("The invitation link is missing its token.");
         setLoading(false);
@@ -47,7 +49,7 @@ function InvitationContent() {
     }
     void load();
     return () => { active = false; };
-  }, [token]);
+  }, []);
 
   async function accept() {
     if (saving) return;
@@ -55,6 +57,7 @@ function InvitationContent() {
     setError("");
     try {
       await acceptInvitation(token);
+      clearInviteToken();
       // A sales-only or inventory-only employee should land on an allowed screen.
       router.replace(firstPermittedPath(await loadAccess()));
     } catch (cause) {
@@ -70,6 +73,7 @@ function InvitationContent() {
     setError("");
     try {
       const account = await registerInvited(token, password);
+      clearInviteToken();
       // The invite link is passed on by hand, so the new account still has to
       // confirm its email with a code when verification is switched on.
       if (account?.emailVerificationRequired === true) {

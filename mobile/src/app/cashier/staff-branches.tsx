@@ -170,7 +170,8 @@ export default function StaffAndBranches() {
     if (!inviteResult) return;
     const base = (process.env.EXPO_PUBLIC_KASSA_WEB_URL || '').trim().replace(/\/+$/, '');
     const destination = /^https:\/\//.test(base)
-      ? base + '/staff-invite?token=' + encodeURIComponent(inviteResult.token)
+      // After "#": that part of a link is never sent to servers or kept in their logs.
+      ? base + '/staff-invite#token=' + encodeURIComponent(inviteResult.token)
       : '';
     const message = destination || 'KASSA staff invite token: ' + inviteResult.token +
       '\nOpen the KASSA Web staff invitation page and enter this token. Contact the sender for the correct website.';

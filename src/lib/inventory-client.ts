@@ -100,6 +100,16 @@ export function formatNaira(value: string | number): string {
 
 export { kassaPost };
 
+export type ProductHistory = {
+  movements: { id: string; delta: number; reason: string; reference: string | null; note: string | null; createdAt: string; by: string | null }[];
+  priceChanges: { id: string; createdAt: string; oldSellingPrice: string; newSellingPrice: string; oldCostPrice: string | null; newCostPrice: string | null; by: string | null }[];
+};
+/** Who changed this product's stock and prices, newest first. */
+export function getProductHistory(context: InventoryContext, productId: string) {
+  const search = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
+  return inventoryFetch<ProductHistory>("/api/inventory/products/" + encodeURIComponent(productId) + "/history?" + search);
+}
+
 export async function assignProductBarcode(context: InventoryContext, productId: string, barcode: string) {
   let response: Response;
   try {

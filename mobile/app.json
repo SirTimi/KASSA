@@ -6,7 +6,7 @@
     "owner": "e15technologies",
     "orientation": "portrait",
     "icon": "./assets/images/kassa-app-icon.png",
-    "scheme": "mobile",
+    "scheme": "kassa",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/images/kassa-app-icon.png"

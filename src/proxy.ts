@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  REMEMBER_COOKIE, SESSION_COOKIE, clientIpFrom, forwardToBackend,
+  REMEMBER_COOKIE, SESSION_COOKIE, clientIpFrom, forwardToBackend, rotatedRefreshCookie,
 } from "@/lib/kassa-server";
 
 // This is only an optimization to decide *when* to ask the backend to refresh.
@@ -58,7 +58,12 @@ export async function proxy(request: NextRequest) {
         // Update the *upstream request* immediately, so this same API
         // handler can already authenticate without a second request.
         request.cookies.set(SESSION_COOKIE, token);
+        // The API rotates the refresh token: keep the replacement for next time,
+        // and let this same request (for example a sign-out) see it too.
+        const rotated = rotatedRefreshCookie(body, remembered);
+        if (rotated) request.cookies.set(REMEMBER_COOKIE, rotated.value);
         const response = NextResponse.next({ request: { headers: new Headers(request.headers) } });
+        if (rotated) response.cookies.set(REMEMBER_COOKIE, rotated.value, rotated.options);
         response.cookies.set(SESSION_COOKIE, token, {
           httpOnly: true,
           secure: process.env.NODE_ENV === "production",

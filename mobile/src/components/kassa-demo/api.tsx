@@ -250,6 +250,10 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
   const [restoreError, setRestoreError] = useState('');
   const generation = useRef(0);
   const currentRefresh = useRef<string | null>(null);
+  // The server replaces the refresh token each time it is used. `currentRefresh`
+  // stays as this session's identity for the checks below; `latestRefresh` is
+  // the newest replacement, which is what is actually sent and stored.
+  const latestRefresh = useRef<string | null>(null);
   const remembered = useRef<RememberedSession | null>(null);
   const storageQueue = useRef<Promise<void>>(Promise.resolve());
   const refreshInFlight = useRef<{ token: string; promise: Promise<string> } | null>(null);
@@ -265,6 +269,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
   const clearMemory = useCallback(() => {
     generation.current += 1;
     currentRefresh.current = null;
+    latestRefresh.current = null;
     refreshInFlight.current = null;
     setAccessToken(null); setRefreshToken(null); setUser(null); setScopes([]); setScope(null);
   }, []);
@@ -290,6 +295,11 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
       }
       const selected = chooseScope(permitted, saved);
       currentRefresh.current = saved.refreshToken;
+      latestRefresh.current = refreshed.refreshToken ?? saved.refreshToken;
+      if (refreshed.refreshToken && refreshed.refreshToken !== saved.refreshToken) {
+        // Keep the replacement so the next app start presents the newest token.
+        void persist({ ...saved, refreshToken: refreshed.refreshToken }).catch(() => undefined);
+      }
       setAccessToken(refreshed.accessToken);
       setRefreshToken(saved.refreshToken);
       setUser(refreshed.user); setScopes(permitted); setScope(selected);
@@ -344,6 +354,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     }
     if (generation.current !== attempt) throw new Error('Sign-in was interrupted. Try again.');
     currentRefresh.current = login.refreshToken ?? null;
+    latestRefresh.current = login.refreshToken ?? null;
     setAccessToken(login.accessToken);
     setRefreshToken(login.refreshToken ?? null);
     setUser(login.user); setScopes(permitted); setScope(selected);
@@ -362,7 +373,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
   }, [scopes, persist]);
 
   const signOut = useCallback(async () => {
-    const token = currentRefresh.current ?? remembered.current?.refreshToken;
+    const token = latestRefresh.current ?? currentRefresh.current ?? remembered.current?.refreshToken;
     clearMemory();
     setRestoreError('');
     const cleared = persist(null).then(() => true, () => false);
@@ -381,9 +392,16 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     const attempt = generation.current;
     const promise = (async () => {
       try {
-        const refreshed = await http<LoginResponse>('auth/refresh', undefined, { refreshToken: token });
+        const refreshed = await http<LoginResponse>('auth/refresh', undefined,
+          { refreshToken: latestRefresh.current ?? token });
         if (generation.current !== attempt || currentRefresh.current !== token)
           throw new Error('Your session changed. Sign in again.');
+        if (refreshed.refreshToken && refreshed.refreshToken !== latestRefresh.current) {
+          latestRefresh.current = refreshed.refreshToken;
+          if (remembered.current) {
+            void persist({ ...remembered.current, refreshToken: refreshed.refreshToken }).catch(() => undefined);
+          }
+        }
         setAccessToken(refreshed.accessToken);
         return refreshed.accessToken;
       } catch (error) {
@@ -400,7 +418,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     })();
     refreshInFlight.current = { token, promise };
     return promise;
-  }, [signOut]);
+  }, [signOut, persist]);
 
   const request = useCallback(async <T,>(path: string, body?: unknown, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'): Promise<T> => {
     if (!accessToken || (refreshToken && currentRefresh.current !== refreshToken))

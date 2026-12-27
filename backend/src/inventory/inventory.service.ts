@@ -177,6 +177,7 @@ export class InventoryService {
               branchId: dto.branchId,
               delta: dto.currentStock,
               reason: 'INITIAL_STOCK',
+              createdById: userId,
             },
           });
         }
@@ -194,7 +195,7 @@ export class InventoryService {
     await this.requireOwnerBranch(userId, dto.businessId, dto.branchId);
     const product = await this.prisma.product.findFirst({
       where: { id: productId, businessId: dto.businessId, archivedAt: null },
-      select: { id: true },
+      select: { id: true, sellingPrice: true, costPrice: true },
     });
     if (!product) throw new NotFoundException('Active product not found in this business');
     const category = await this.prisma.category.findFirst({
@@ -203,9 +204,17 @@ export class InventoryService {
     });
     if (!category) throw new BadRequestException('Choose an active category from this business');
     if (!dto.name.trim() || !dto.sku.trim()) throw new BadRequestException('Product name and SKU are required');
+    // Compare as numbers of kobo so "500" and "500.00" are the same price.
+    const kobo = (value: { toString(): string } | string | null | undefined) =>
+      value === null || value === undefined || value === '' ? null : Math.round(Number(value.toString()) * 100);
+    const newCost = dto.costPrice !== undefined ? dto.costPrice : product.costPrice;
+    const priceChanged = kobo(product.sellingPrice) !== kobo(dto.sellingPrice) || kobo(product.costPrice) !== kobo(newCost);
     try {
-      const result = await this.prisma.product.updateMany({
-        where: { id: productId, businessId: dto.businessId, archivedAt: null },
+      const result = await this.prisma.$transaction(async (tx) => {
+       const updated = await tx.product.updateMany({
+        // The old prices are part of the condition, so the recorded "from" value is always the true one.
+        where: { id: productId, businessId: dto.businessId, archivedAt: null,
+          sellingPrice: product.sellingPrice, costPrice: product.costPrice },
         data: {
           name: dto.name.trim(), sku: dto.sku.trim(), categoryId: category.id,
           sellingPrice: dto.sellingPrice, lowStockThreshold: dto.lowStockThreshold,
@@ -215,6 +224,17 @@ export class InventoryService {
           ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
           ...(dto.costPrice !== undefined ? { costPrice: dto.costPrice } : {}),
         },
+       });
+       if (updated.count === 1 && priceChanged) {
+        await tx.productPriceChange.create({
+          data: {
+            productId, changedById: userId,
+            oldSellingPrice: product.sellingPrice, newSellingPrice: dto.sellingPrice,
+            oldCostPrice: product.costPrice, newCostPrice: newCost ?? null,
+          },
+        });
+       }
+       return updated;
       });
       if (result.count !== 1) throw new ConflictException('Product changed or was archived. Refresh and try again.');
       return { id: productId, message: 'Product updated' };
@@ -267,7 +287,7 @@ export class InventoryService {
           } else {
             await tx.stockBalance.create({ data: { ...key, quantity: dto.correctedStock } });
           }
-          await tx.stockMovement.create({ data: { ...key, delta, reason: 'ADJUSTMENT', note: reason, reference: 'USER:' + userId } });
+          await tx.stockMovement.create({ data: { ...key, delta, reason: 'ADJUSTMENT', note: reason, reference: 'USER:' + userId, createdById: userId } });
         }
         return { id: product.id, previousStock: previous, stock: dto.correctedStock, delta, status: stockStatus(dto.correctedStock, product.lowStockThreshold) };
       }, { isolationLevel: 'Serializable' });
@@ -300,6 +320,43 @@ export class InventoryService {
     }
   }
 
+  /** Who changed this product's stock and prices, newest first. */
+  async history(userId: string, productId: string, query: InventoryScopeQueryDto) {
+    await this.requireBranch(userId, query.businessId, query.branchId);
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, businessId: query.businessId }, select: { id: true, name: true },
+    });
+    if (!product) throw new NotFoundException('Product not found in this business');
+    const [movements, priceChanges] = await Promise.all([
+      this.prisma.stockMovement.findMany({
+        where: { productId, branchId: query.branchId },
+        orderBy: { createdAt: 'desc' }, take: 100,
+        select: { id: true, delta: true, reason: true, reference: true, note: true, createdAt: true,
+          createdBy: { select: { fullName: true } } },
+      }),
+      this.prisma.productPriceChange.findMany({
+        where: { productId }, orderBy: { createdAt: 'desc' }, take: 100,
+        select: { id: true, oldSellingPrice: true, newSellingPrice: true, oldCostPrice: true,
+          newCostPrice: true, createdAt: true, changedBy: { select: { fullName: true } } },
+      }),
+    ]);
+    return {
+      product,
+      movements: movements.map(({ createdBy, reference, ...row }) => ({
+        ...row,
+        // Older corrections stored the user id in the reference; never expose that as text.
+        reference: reference?.startsWith('USER:') ? null : reference,
+        by: createdBy?.fullName ?? null,
+      })),
+      priceChanges: priceChanges.map(({ changedBy, ...row }) => ({
+        id: row.id, createdAt: row.createdAt,
+        oldSellingPrice: row.oldSellingPrice.toString(), newSellingPrice: row.newSellingPrice.toString(),
+        oldCostPrice: row.oldCostPrice?.toString() ?? null, newCostPrice: row.newCostPrice?.toString() ?? null,
+        by: changedBy?.fullName ?? null,
+      })),
+    };
+  }
+
   async restock(userId: string, productId: string, dto: RestockDto) {
     await this.requireBranch(userId, dto.businessId, dto.branchId, true);
     const product = await this.prisma.product.findFirst({
@@ -323,6 +380,7 @@ export class InventoryService {
           reason: 'RESTOCK',
           reference: dto.supplierRef?.trim() || null,
           note: dto.note?.trim() || null,
+          createdById: userId,
         },
       });
       return {
