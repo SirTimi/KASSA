@@ -14,6 +14,30 @@ export class InventoryScopeQueryDto {
   branchId!: string;
 }
 
+export class CategoryUpdateDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  businessId!: string;
+
+  @ApiPropertyOptional({ example: 'Medicines' })
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(120)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional() @IsString() @MaxLength(500)
+  description?: string;
+
+  @ApiPropertyOptional({ description: 'Inactive categories stay on existing products but cannot be chosen for new ones' })
+  @IsOptional() @IsBoolean()
+  isActive?: boolean;
+}
+
+export class CategoryDeleteDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  businessId!: string;
+}
+
 export class CategoryCreateDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID()

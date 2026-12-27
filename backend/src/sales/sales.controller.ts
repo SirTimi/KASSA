@@ -50,6 +50,12 @@ export class SalesController {
     return this.sales.mine(request.userId, query);
   }
 
+  @Get('disputes')
+  @ApiOperation({ summary: 'Transactions staff reported to KASSA support in the last 90 days' })
+  disputes(@Req() request: AuthenticatedRequest, @Query() query: SalesListQueryDto) {
+    return this.sales.disputes(request.userId, query);
+  }
+
   @Get('review-queue')
   @ApiOperation({ summary: 'Offline sales held because they did not match the live catalogue, oldest first' })
   reviewQueue(@Req() request: AuthenticatedRequest, @Query() query: SalesListQueryDto) {

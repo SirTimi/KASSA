@@ -8,6 +8,8 @@ export type SaleDraft = {
   channel: PaymentMethod;
   customerId?: string;
   items: { productId: string; quantity: number }[];
+  /** Sale-wide discount in naira, e.g. "500.00". The server checks permission and the cap. */
+  discountAmount?: string;
 };
 
 export type SavedSale = {
@@ -135,6 +137,17 @@ export function refundSale(id: string, reason: string, restock: boolean): Promis
 export function listReviewQueue(context: Pick<InventoryContext, "businessId" | "branchId">): Promise<SavedSale[]> {
   const search = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
   return inventoryFetch<SavedSale[]>("/api/sales/review-queue?" + search);
+}
+
+export type ReportedSale = {
+  id: string; reason: string; description: string; reportedAt: string; reportedBy: string;
+  sale: { id: string; reference: string; total: string; status: string; createdAt: string };
+};
+
+/** Sales that someone in the business reported to Kassa support in the last 90 days. */
+export function listReportedSales(context: Pick<InventoryContext, "businessId" | "branchId">): Promise<ReportedSale[]> {
+  const search = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
+  return inventoryFetch<ReportedSale[]>("/api/sales/disputes?" + search);
 }
 
 /** Owner only. Approve books the sale at the price collected; reject cancels it. */

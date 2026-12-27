@@ -28,6 +28,11 @@ export type AnalyticsReport = {
   staff: { id: string | null; name: string; paidTransactions: number; paidSales: string; failedPayments: number }[];
   branches: { id: string; name: string; amount: string; paidTransactions: number }[];
   products: { id: string; name: string; unitsSold: number; paidSales: string }[];
+  /** Null without "View financial overview". Expenses and net profit are owner-only. */
+  profit?: {
+    grossProfit: string; complete: boolean; missingCostUnits: number; uncostedSales: string;
+    expenses: string | null; netProfit: string | null;
+  } | null;
   notes: string[];
 };
 

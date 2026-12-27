@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Patch, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
 import { InventoryService } from './inventory.service';
 import {
-  CategoryCreateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
+  CategoryCreateDto, CategoryDeleteDto, CategoryUpdateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
   InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
 
@@ -24,6 +24,22 @@ export class InventoryController {
   @ApiOperation({ summary: 'Create a business category (Owner only)' })
   createCategory(@Req() req: AuthenticatedRequest, @Body() dto: CategoryCreateDto) {
     return this.inventory.createCategory(req.userId, dto);
+  }
+
+  @Patch('categories/:categoryId')
+  @ApiOperation({ summary: 'Rename a category, change its description or make it active or inactive' })
+  updateCategory(@Req() req: AuthenticatedRequest,
+                 @Param('categoryId', new ParseUUIDPipe()) categoryId: string,
+                 @Body() dto: CategoryUpdateDto) {
+    return this.inventory.updateCategory(req.userId, categoryId, dto);
+  }
+
+  @Delete('categories/:categoryId')
+  @ApiOperation({ summary: 'Delete a category that no product uses' })
+  deleteCategory(@Req() req: AuthenticatedRequest,
+                 @Param('categoryId', new ParseUUIDPipe()) categoryId: string,
+                 @Body() dto: CategoryDeleteDto) {
+    return this.inventory.deleteCategory(req.userId, categoryId, dto.businessId);
   }
 
   @Get('products')

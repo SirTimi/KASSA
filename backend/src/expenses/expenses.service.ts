@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateExpenseDto } from './dto/expenses.dto';
-import {
+import { CreateExpenseDto, UpdateExpenseDto } from './dto/expenses.dto';
+import { deletePrivateExpenseReceipt,
   downloadPrivateExpenseReceipt,
   uploadPrivateExpenseReceipt,
 } from './gcs-receipts';
@@ -144,6 +144,45 @@ export class ExpensesService {
       select: { id: true },
     });
     return row;
+  }
+
+  async update(userId: string, businessId: string, expenseId: string, dto: UpdateExpenseDto) {
+    const existing = await this.owned(userId, businessId, expenseId);
+    const data: { amount?: string; category?: string; description?: string; spentAt?: Date } = {};
+    if (dto.amount !== undefined) {
+      const amount = Number(dto.amount);
+      if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Expense amount must be greater than zero');
+      data.amount = dto.amount;
+    }
+    if (dto.category !== undefined) data.category = dto.category;
+    if (dto.description !== undefined) {
+      const description = dto.description.trim();
+      if (!description) throw new BadRequestException('Expense description is required');
+      data.description = description;
+    }
+    if (dto.spentAt !== undefined) {
+      const spentAt = new Date(dto.spentAt + 'T00:00:00.000Z');
+      if (Number.isNaN(spentAt.valueOf()) || spentAt.toISOString().slice(0, 10) !== dto.spentAt) {
+        throw new BadRequestException('Enter a valid expense date');
+      }
+      data.spentAt = spentAt;
+    }
+    if (!Object.keys(data).length) throw new BadRequestException('No expense changes provided');
+    const changed = await this.prisma.expense.updateMany({ where: { id: existing.id, businessId }, data });
+    if (changed.count !== 1) throw new NotFoundException('Expense not found in your business');
+    return { id: existing.id, updated: true };
+  }
+
+  /** Removes the expense so it no longer counts in totals or profit. */
+  async remove(userId: string, businessId: string, expenseId: string) {
+    const existing = await this.owned(userId, businessId, expenseId);
+    const removed = await this.prisma.expense.deleteMany({ where: { id: existing.id, businessId } });
+    if (removed.count !== 1) throw new NotFoundException('Expense not found in your business');
+    // The receipt file goes too, so nothing about a deleted expense is left in storage.
+    if (existing.receiptGcsObjectName) {
+      await deletePrivateExpenseReceipt(businessId, existing.id, existing.receiptGcsObjectName);
+    }
+    return { id: existing.id, deleted: true };
   }
 
   private async owned(userId: string, businessId: string, expenseId: string) {

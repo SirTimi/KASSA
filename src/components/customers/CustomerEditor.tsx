@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Menu } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
-import {
+import { deleteCustomer,
   createCustomer, getCustomer, getCustomerBusiness, updateCustomer,
   type CustomerInput,
 } from "@/lib/customers-client";
@@ -59,6 +59,19 @@ export default function CustomerEditor({ customerId }: CustomerEditorProps) {
 
   function updateField(key: keyof Form, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function remove() {
+    if (!customerId || !businessId || saving) return;
+    if (!window.confirm("Delete " + (form.fullName || "this customer") + "? Their past sales stay on record with their name on each receipt. This cannot be undone.")) return;
+    setSaving(true); setError("");
+    try {
+      await deleteCustomer(businessId, customerId);
+      router.replace("/customers?deleted=true");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to delete this customer.");
+      setSaving(false);
+    }
   }
 
   async function save() {
@@ -194,6 +207,12 @@ export default function CustomerEditor({ customerId }: CustomerEditorProps) {
             </div>
 
             <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              {editing && (
+                <button type="button" onClick={() => void remove()} disabled={loading || saving || !businessId}
+                  className="rounded-lg border border-red-200 px-6 py-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 sm:mr-auto">
+                  Delete customer
+                </button>
+              )}
               <button type="button" onClick={() => router.push("/customers")}
                 className="rounded-lg border border-gray-200 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50">
                 Cancel

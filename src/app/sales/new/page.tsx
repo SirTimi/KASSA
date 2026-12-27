@@ -393,7 +393,7 @@ export default function NewSalePage() {
 
               <div className="flex justify-between text-sm">
                 <span className="text-gray-500">Discount</span>
-                <span className="text-gray-900">₦{discount}</span>
+                <span className="text-gray-500">Added at checkout</span>
               </div>
 
               <div className="flex justify-between font-semibold pt-1">

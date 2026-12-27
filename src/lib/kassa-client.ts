@@ -5,11 +5,16 @@ export class KassaRequestError extends Error {
   }
 }
 
-export async function kassaPost<T>(path: string, payload: unknown): Promise<T> {
+export function kassaPost<T>(path: string, payload: unknown): Promise<T> {
+  return kassaSend<T>("POST", path, payload);
+}
+
+/** One JSON request to the web app's own API, with the server's message on failure. */
+export async function kassaSend<T>(method: "POST" | "PATCH" | "DELETE", path: string, payload: unknown = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify(payload),

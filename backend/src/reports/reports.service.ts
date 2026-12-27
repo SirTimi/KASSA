@@ -42,6 +42,57 @@ function money(kobo: bigint) {
 export class ReportsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Gross profit on paid sales in a period, counted only on items that have a
+   * cost price. Sale discounts are spread across the sale's lines. Items sold
+   * without a cost price are reported separately instead of blanking the figure.
+   * All amounts are whole kobo.
+   */
+  private async profitBetween(businessId: string, branchId: string | null, from: Date, until: Date) {
+    const branchClause = branchId ? Prisma.sql`AND sale."branchId" = ${branchId}::uuid` : Prisma.empty;
+    const rows = await this.prisma.$queryRaw<{ gross: string; uncosted: string; missingUnits: string }[]>(Prisma.sql`
+      SELECT
+        COALESCE(ROUND(SUM(line."net" - line."cost") FILTER (WHERE line."cost" IS NOT NULL) * 100), 0)::bigint::text AS "gross",
+        COALESCE(ROUND(SUM(line."net") FILTER (WHERE line."cost" IS NULL) * 100), 0)::bigint::text AS "uncosted",
+        COALESCE(SUM(line."quantity") FILTER (WHERE line."cost" IS NULL), 0)::bigint::text AS "missingUnits"
+      FROM (
+        SELECT si."quantity",
+          ROUND(si."lineTotal" * sale."total" / NULLIF(sale."subtotal", 0), 2) AS "net",
+          si."unitCostSnapshot" * si."quantity" AS "cost"
+        FROM "Sale" sale
+        JOIN "SaleItem" si ON si."saleId" = sale."id"
+        WHERE sale."businessId" = ${businessId}::uuid
+          AND sale."createdAt" >= ${from} AND sale."createdAt" < ${until}
+          ${branchClause}
+          AND sale."status" = 'PAID'
+          AND EXISTS (
+            SELECT 1 FROM "Payment" p WHERE p."saleId" = sale."id" AND p."status" = 'SUCCEEDED'
+              AND COALESCE(p."provider", '') <> 'PAYSTACK_TEST'
+          )
+      ) line`);
+    const row = rows[0];
+    return {
+      gross: BigInt(row?.gross ?? '0'), uncosted: BigInt(row?.uncosted ?? '0'),
+      missingUnits: Number(row?.missingUnits ?? '0'),
+    };
+  }
+
+  /** Expenses dated within the given calendar days (inclusive), in kobo. */
+  private async expensesBetween(businessId: string, branchId: string | null, firstDay: number, lastDay: number) {
+    const total = await this.prisma.expense.aggregate({
+      where: { businessId, ...(branchId ? { branchId } : {}), spentAt: { gte: new Date(firstDay), lte: new Date(lastDay) } },
+      _sum: { amount: true },
+    });
+    return asKobo((total._sum.amount ?? 0).toString());
+  }
+
+  private async isOwner(userId: string, businessId: string) {
+    const membership = await this.prisma.businessMembership.findUnique({
+      where: { businessId_userId: { businessId, userId } }, select: { role: { select: { name: true } } },
+    });
+    return membership?.role.name === 'Owner';
+  }
+
   async profitToday(userId: string, businessId: string, branchId: string) {
     // Cost and gross-profit information is sensitive; never expose to sales-only cashiers.
     await requireBusinessPermission(this.prisma, userId, businessId, 'View financial overview', branchId);
@@ -52,53 +103,34 @@ export class ReportsService {
     const start = new Date(Date.UTC(numeric('year'), numeric('month') - 1, numeric('day')) - 3600000);
     const end = new Date(start.getTime() + 86400000);
 
-    const toKobo = (value: string): bigint => {
-      const [whole, fraction = ''] = value.split('.');
-      return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2));
-    };
-    const asMoney = (amount: bigint): string => {
-      const sign = amount < 0n ? '-' : '';
-      const positive = amount < 0n ? -amount : amount;
-      return sign + (positive / 100n).toString() + '.' +
-        (positive % 100n).toString().padStart(2, '0');
-    };
-
-    const sales = await this.prisma.sale.findMany({
-      where: {
-        businessId, branchId, status: 'PAID',
-        createdAt: { gte: start, lt: end },
-        payments: { some: { status: 'SUCCEEDED' } },
-        NOT: { payments: { some: { provider: 'PAYSTACK_TEST' } } },
-      },
-      select: {
-        total: true,
-        items: { select: {
-          quantity: true,
-          unitCostSnapshot: true,
-        } },
-      },
-    });
-
-    let revenue = 0n;
-    let estimatedCost = 0n;
-    let missingCosts = 0;
-    for (const sale of sales) {
-      revenue += toKobo(sale.total.toString());
-      for (const item of sale.items) {
-        if (item.unitCostSnapshot === null) {
-          missingCosts += item.quantity;
-        } else {
-          estimatedCost += toKobo(item.unitCostSnapshot.toString()) * BigInt(item.quantity);
-        }
-      }
-    }
+    const today = Date.UTC(numeric('year'), numeric('month') - 1, numeric('day'));
+    const [profit, paidSales, owner] = await Promise.all([
+      this.profitBetween(businessId, branchId, start, end),
+      this.prisma.sale.count({
+        where: {
+          businessId, branchId, status: 'PAID', createdAt: { gte: start, lt: end },
+          payments: { some: { status: 'SUCCEEDED' } },
+          NOT: { payments: { some: { provider: 'PAYSTACK_TEST' } } },
+        },
+      }),
+      this.isOwner(userId, businessId),
+    ]);
+    // Expenses are visible to the owner only, so net profit is too.
+    const expenses = owner ? await this.expensesBetween(businessId, branchId, today, today) : null;
     return {
       businessId, branchId,
       timezone: 'Africa/Lagos',
-      paidSales: sales.length,
-      estimatedGrossProfit: missingCosts ? null : asMoney(revenue - estimatedCost),
-      missingCostUnits: missingCosts,
-      basis: 'Recorded unit-cost snapshots (offline sales use sync-time cost; older sales use the cost available at migration).',
+      paidSales,
+      // Always a figure now: profit on the items that have a cost price.
+      estimatedGrossProfit: money(profit.gross),
+      complete: profit.missingUnits === 0,
+      missingCostUnits: profit.missingUnits,
+      // Sales of items with no cost price, left out of the profit figure.
+      uncostedSales: money(profit.uncosted),
+      expensesToday: expenses === null ? null : money(expenses),
+      estimatedNetProfit: expenses === null ? null : money(profit.gross - expenses),
+      basis: 'Recorded unit-cost snapshots (offline sales use sync-time cost; older sales use the cost available at migration). ' +
+        'Items sold without a cost price are excluded and counted in missingCostUnits.',
     };
   }
 
@@ -268,6 +300,18 @@ export class ReportsService {
           sharePct: Math.round(Number(asKobo(branchSummary[0].amount) * 1000n / revenue)) / 10 }
       : null;
 
+    // Cost and profit are sensitive: shown only with "View financial overview".
+    // Expenses, and so net profit, are shown to the owner only.
+    let mayViewProfit = owner;
+    if (!owner) {
+      try {
+        await requireBusinessPermission(this.prisma, userId, query.businessId, 'View financial overview');
+        mayViewProfit = true;
+      } catch { mayViewProfit = false; }
+    }
+    const profit = mayViewProfit ? await this.profitBetween(query.businessId, branchId, from, until) : null;
+    const expenses = owner ? await this.expensesBetween(query.businessId, branchId, firstDay, lastDay) : null;
+
     return {
       scope: {
         businessId: query.businessId, branchId, from: query.from, to: query.to,
@@ -287,6 +331,14 @@ export class ReportsService {
           ? Math.round(Number((revenue - previousRevenue) * 10000n / previousRevenue)) / 100
           : null,
         topBranch,
+      },
+      profit: profit === null ? null : {
+        grossProfit: money(profit.gross),
+        complete: profit.missingUnits === 0,
+        missingCostUnits: profit.missingUnits,
+        uncostedSales: money(profit.uncosted),
+        expenses: expenses === null ? null : money(expenses),
+        netProfit: expenses === null ? null : money(profit.gross - expenses),
       },
       trend: trend.map((row) => ({
         period: row.period, channel: row.channel,
@@ -317,6 +369,7 @@ export class ReportsService {
         'Failed payment rate excludes pending attempts; N/A means no completed attempts.',
         'Sales revenue is after sale discounts, before costs; it is not bank-settled funds.',
         'Product revenue allocates sale discounts proportionally by line value, rounded to kobo.',
+        'Gross profit counts only items that have a cost price; net profit is gross profit minus expenses dated in the period.',
       ],
     };
   }

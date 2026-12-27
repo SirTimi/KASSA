@@ -1,4 +1,6 @@
 import {
+  Delete,
+  Patch,
   BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post,
   Query, Req, Res, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
@@ -6,7 +8,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
-import { CreateExpenseDto, ExpenseScopeDto } from './dto/expenses.dto';
+import { CreateExpenseDto, ExpenseScopeDto, UpdateExpenseDto } from './dto/expenses.dto';
 import { ExpensesService } from './expenses.service';
 
 @ApiTags('Expenses')
@@ -24,6 +26,25 @@ export class ExpensesController {
   @Post()
   create(@Req() req: AuthenticatedRequest, @Body() body: CreateExpenseDto) {
     return this.expenses.create(req.userId, body);
+  }
+
+  @Patch(':expenseId')
+  update(
+    @Req() req: AuthenticatedRequest,
+    @Param('expenseId', ParseUUIDPipe) expenseId: string,
+    @Query() query: ExpenseScopeDto,
+    @Body() body: UpdateExpenseDto,
+  ) {
+    return this.expenses.update(req.userId, query.businessId, expenseId, body);
+  }
+
+  @Delete(':expenseId')
+  remove(
+    @Req() req: AuthenticatedRequest,
+    @Param('expenseId', ParseUUIDPipe) expenseId: string,
+    @Query() query: ExpenseScopeDto,
+  ) {
+    return this.expenses.remove(req.userId, query.businessId, expenseId);
   }
 
   @Post(':expenseId/receipt')

@@ -2,7 +2,8 @@
 
 import KassaHeaderActions from "@/components/KassaHeaderActions";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { hasBusinessAccess, loadAccess } from "@/lib/kassa-permissions";
 import { useSelectedBranchName, useStoredString } from "@/lib/browser-state";
 import { useRouter } from "next/navigation";
 import { createSale, type PaymentMethod, type SaleDraft, type SavedSale } from "@/lib/sales-client";
@@ -38,8 +39,25 @@ export default function ConfirmPaymentContent() {
   const error = actionError || (!draft ? "No valid order to review. Return to New Sale." : "");
 
   const subtotal = items.reduce((kobo, item) => kobo + Math.round(item.price * 100) * item.qty, 0) / 100;
-  const total = subtotal;
-  const discount = 0;
+  // Only the owner or a role with "Apply discounts" sees the field. The server
+  // checks the permission and the business's discount cap again when saving.
+  const [canDiscount, setCanDiscount] = useState(false);
+  const [discountText, setDiscountText] = useState("");
+  const draftBusinessId = draft?.businessId;
+  useEffect(() => {
+    if (!draftBusinessId) return;
+    let active = true;
+    loadAccess()
+      .then((list) => { if (active) setCanDiscount(hasBusinessAccess(list.find((item) => item.id === draftBusinessId), "Apply discounts")); })
+      .catch(() => { if (active) setCanDiscount(false); });
+    return () => { active = false; };
+  }, [draftBusinessId]);
+  const discountInput = discountText.trim();
+  const discountFormatOk = discountInput === "" || /^(?:0|[1-9]\d{0,10})(?:\.\d{1,2})?$/.test(discountInput);
+  const discountKobo = canDiscount && discountFormatOk && discountInput !== "" ? Math.round(Number(discountInput) * 100) : 0;
+  const discountValid = discountFormatOk && discountKobo < Math.round(subtotal * 100);
+  const discount = discountValid ? discountKobo / 100 : 0;
+  const total = Math.round(subtotal * 100 - discount * 100) / 100;
   const method = draft?.channel ?? "CASH";
 
   const methodLabel: Record<PaymentMethod, string> = {
@@ -49,6 +67,10 @@ export default function ConfirmPaymentContent() {
 
   const handleConfirm = async () => {
     if (!draft || submitting) return;
+    if (!pendingReview && !discountValid) {
+      setError("Enter a discount in naira that is less than the subtotal, or leave it empty.");
+      return;
+    }
     // A saved pending sale must not be created twice.
     if (pendingReview) {
       sessionStorage.removeItem("kassa_sale_draft");
@@ -62,6 +84,7 @@ export default function ConfirmPaymentContent() {
         businessId: draft.businessId, branchId: draft.branchId,
         clientRequestId: draft.clientRequestId, channel: draft.channel,
         customerId: draft.customerId, items: draft.items,
+        ...(discountKobo > 0 ? { discountAmount: (discountKobo / 100).toFixed(2) } : {}),
       });
       if (Math.round(Number(sale.total) * 100) !== Math.round(total * 100)) {
         // The backend owns prices and totals. Show its confirmed pending amount
@@ -235,15 +258,29 @@ export default function ConfirmPaymentContent() {
                   </span>
                 </div>
 
-                <div className="flex justify-between gap-4 text-sm">
-                  <span className="text-gray-500">
-                    Discount
-                  </span>
+                {canDiscount && !pendingReview && (
+                  <label className="flex items-center justify-between gap-4 text-sm">
+                    <span className="text-gray-500">Discount (₦)</span>
+                    <input inputMode="decimal" placeholder="0" value={discountText} disabled={submitting}
+                      aria-invalid={!discountValid}
+                      onChange={(event) => { setDiscountText(event.target.value); setError(""); }}
+                      className={"w-32 rounded-lg border bg-white px-3 py-1.5 text-right text-sm " + (discountValid ? "border-gray-200" : "border-red-400")}/>
+                  </label>
+                )}
+                {canDiscount && !discountValid && (
+                  <p className="text-right text-xs text-red-700">Enter an amount less than the subtotal.</p>
+                )}
+                {discount > 0 && (
+                  <div className="flex justify-between gap-4 text-sm">
+                    <span className="text-gray-500">
+                      Discount
+                    </span>
 
-                  <span className="text-gray-900">
-                    -₦{discount.toLocaleString()}
-                  </span>
-                </div>
+                    <span className="text-gray-900">
+                      -₦{discount.toLocaleString()}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex justify-between gap-4 pt-1 font-semibold">
                   <span className="text-gray-900">

@@ -45,7 +45,7 @@ export default function CashierHome() {
   const [dashboard, setDashboard] = useState<CashierDashboard | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [profit, setProfit] = useState<{ estimatedGrossProfit: string | null; missingCostUnits: number } | null>(null);
+  const [profit, setProfit] = useState<{ estimatedGrossProfit: string | null; missingCostUnits: number; expensesToday?: string | null; estimatedNetProfit?: string | null } | null>(null);
   const [profitError, setProfitError] = useState('');
   const financialAllowed = canAccess(scope, 'View financial overview');
   const canSell = canAccess(scope, 'Manage sales');
@@ -88,7 +88,7 @@ export default function CashierHome() {
     }
     setProfit(null); setProfitError('');
     try {
-      const data = await session.request<{ estimatedGrossProfit: string | null; missingCostUnits: number }>(
+      const data = await session.request<{ estimatedGrossProfit: string | null; missingCostUnits: number; expensesToday?: string | null; estimatedNetProfit?: string | null }>(
         'reports/profit-today?businessId=' + encodeURIComponent(scope.businessId) +
         '&branchId=' + encodeURIComponent(scope.branchId)
       );
@@ -159,7 +159,13 @@ export default function CashierHome() {
                 profit.estimatedGrossProfit === null ? '—' : naira(Number(profit.estimatedGrossProfit))}
             </Text>
             <Text style={s.profitNote}>{profitError || (profit?.missingCostUnits ?
-              'Enter missing product costs' : 'Estimate using current product costs')}</Text>
+              `Excludes ${profit.missingCostUnits} ${profit.missingCostUnits === 1 ? 'unit' : 'units'} sold with no cost price` :
+              'Based on the cost price at the time of each sale')}</Text>
+            {typeof profit?.estimatedNetProfit === 'string' && !profitError && (
+              <Text style={s.profitNote}>
+                Net profit today: {naira(Number(profit.estimatedNetProfit))} after {naira(Number(profit.expensesToday ?? 0))} of expenses
+              </Text>
+            )}
           </View>
         </View>
       )}

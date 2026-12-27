@@ -16,6 +16,7 @@ import KassaSidebar from "@/components/KassaSidebar";
 import { useSearchParams, useRouter } from "next/navigation"; 
 import Link from "next/link";
 import ProductManagement from "./product-management";
+import { kassaSend } from "@/lib/kassa-client";
 import { formatNaira, getInventoryContext, getInventoryProducts, getInventoryCategories, assignProductBarcode, type InventoryProduct, type InventoryContext } from "@/lib/inventory-client"; 
   
 type Product = InventoryProduct & { rawPrice: string }; 
@@ -124,6 +125,36 @@ function ProductsPageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [context, setContext] = useState<InventoryContext | null>(null);
+  const [categoryBusy, setCategoryBusy] = useState(false);
+
+  // Category changes apply to the whole business. The server refuses to delete
+  // one that any product still uses.
+  async function changeCategory(category: Category, change: { name?: string; isActive?: boolean }) {
+    if (!context || categoryBusy) return;
+    setCategoryBusy(true); setError("");
+    try {
+      await kassaSend("PATCH", "/api/inventory/categories/" + encodeURIComponent(category.id), { businessId: context.businessId, ...change });
+      setRefreshRevision((value) => value + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update this category.");
+    } finally { setCategoryBusy(false); }
+  }
+  async function renameCategory(category: Category) {
+    const name = window.prompt("New name for the category \"" + category.name + "\":", category.name)?.trim();
+    if (!name || name === category.name) return;
+    await changeCategory(category, { name });
+  }
+  async function deleteCategory(category: Category) {
+    if (!context || categoryBusy) return;
+    if (!window.confirm("Delete the category \"" + category.name + "\"? This cannot be undone.")) return;
+    setCategoryBusy(true); setError("");
+    try {
+      await kassaSend("DELETE", "/api/inventory/categories/" + encodeURIComponent(category.id), { businessId: context.businessId });
+      setRefreshRevision((value) => value + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to delete this category.");
+    } finally { setCategoryBusy(false); }
+  }
   const [archivedProducts, setArchivedProducts] = useState<InventoryProduct[]>([]);
   const [showArchived, setShowArchived] = useState(false);
   const [managedProduct, setManagedProduct] = useState<{ product: InventoryProduct; context: InventoryContext } | null>(null);
@@ -837,6 +868,16 @@ function ProductsPageContent() {
                           className="text-sm font-medium text-emerald-700 hover:text-emerald-800">
                           View › 
                         </button> 
+                        <button type="button" disabled={categoryBusy} onClick={() => void renameCategory(c)}
+                          className="ml-4 text-sm font-medium text-gray-700 hover:text-gray-900 disabled:opacity-50">Rename</button>
+                        <button type="button" disabled={categoryBusy} onClick={() => void changeCategory(c, { isActive: c.status !== "Active" })}
+                          className="ml-4 text-sm font-medium text-gray-700 hover:text-gray-900 disabled:opacity-50">
+                          {c.status === "Active" ? "Make inactive" : "Make active"}
+                        </button>
+                        {c.products === 0 && (
+                          <button type="button" disabled={categoryBusy} onClick={() => void deleteCategory(c)}
+                            className="ml-4 text-sm font-medium text-red-700 hover:text-red-800 disabled:opacity-50">Delete</button>
+                        )}
                       </td> 
                     </tr> 
                   ))} 

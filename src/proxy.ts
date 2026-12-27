@@ -109,5 +109,7 @@ export const config = {
     "/staff-invite/:path*",
     "/transactions/:path*",
     "/expenses/:path*",
+    "/account/:path*",
+    "/help/:path*",
   ],
 };
