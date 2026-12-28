@@ -74,6 +74,13 @@
           "cameraPermission": "Allow KASSA to scan product barcodes and take product photos",
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#0D705B",
+          "defaultChannel": "stock"
+        }
       ]
     ],
     "experiments": {

@@ -81,6 +81,7 @@ model User {
   disputesSubmitted SaleDispute[] @relation("DisputeRequester")
   stockMovements  StockMovement[]      @relation("StockMovementAuthor")
   priceChanges    ProductPriceChange[] @relation("PriceChangeAuthor")
+  pushDevices PushDevice[]
 }
 
 model AuthSession {
@@ -130,6 +131,7 @@ model Business {
   staffDrafts  StaffOnboardingDraft[]
   staffInvitations StaffInvitation[]
   subscriptionCharges SubscriptionCharge[]
+  pushDevices PushDevice[]
 }
 
 // Merchant receiving accounts: customer funds never pass through KASSA.
@@ -506,4 +508,19 @@ model SaleDispute {
   createdAt   DateTime @default(now())
   sale        Sale     @relation(fields: [saleId], references: [id])
   requester   User     @relation("DisputeRequester", fields: [requesterId], references: [id])
+}
+
+// A phone that has agreed to receive push notifications for a business.
+model PushDevice {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  businessId String   @db.Uuid
+  token      String   @unique
+  platform   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, userId])
 }

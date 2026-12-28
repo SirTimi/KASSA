@@ -1377,3 +1377,67 @@ test('product photos: upload, replace, serve to members only, and remove', async
     assert.equal((await fetchImage(owner)).status, 404);
   } finally { useProductImageStore(null); }
 });
+
+test('low-stock push notifications go to the owner\'s registered phones only', async () => {
+  const owner = await ownerAToken();
+  const token = name => 'ExponentPushToken[' + (name + suffix.replace(/-/g, '')).slice(0, 30) + ']';
+  const ownerPhone = token('ownerphone'), cashierPhone = token('cashierphone'), deadPhone = token('deadphone'), otherPhone = token('otherbiz');
+  const cashier = await memberOfA('push-cashier', ['Manage sales']);
+
+  // Registration: members only, real-looking tokens only.
+  await post('/notifications/devices', owner, { token: ownerPhone, platform: 'android', businessId: businessA.id });
+  await post('/notifications/devices', owner, { token: deadPhone, platform: 'ios', businessId: businessA.id });
+  await post('/notifications/devices', cashier.token, { token: cashierPhone, platform: 'android', businessId: businessA.id });
+  await post('/notifications/devices', b.accessToken, { token: otherPhone, platform: 'ios', businessId: businessB.id });
+  await post('/notifications/devices', b.accessToken, { token: token('intruder'), platform: 'ios', businessId: businessA.id }, 403);
+  await post('/notifications/devices', owner, { token: 'not-a-token', platform: 'android', businessId: businessA.id }, 400);
+  await post('/notifications/devices', owner, { token: ownerPhone, platform: 'windows', businessId: businessA.id }, 400);
+  await post('/notifications/devices', null, { token: ownerPhone, platform: 'android', businessId: businessA.id }, 401);
+  // Registering the same phone again does not duplicate it.
+  await post('/notifications/devices', owner, { token: ownerPhone, platform: 'android', businessId: businessA.id });
+  assert.equal(await prisma.pushDevice.count({ where: { token: ownerPhone } }), 1);
+
+  // The push service is replaced by a recorder; every other request goes through untouched.
+  const realFetch = globalThis.fetch;
+  const pushes = [];
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith('https://exp.host/')) {
+      const messages = JSON.parse(init.body);
+      pushes.push(messages);
+      return new Response(JSON.stringify({ data: messages.map(message => message.to === deadPhone
+        ? { status: 'error', message: 'gone', details: { error: 'DeviceNotRegistered' } } : { status: 'ok', id: randomUUID() }) }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return realFetch(input, init);
+  };
+  try {
+    const category = await post('/inventory/categories', owner, { businessId: businessA.id, name: 'Push category' });
+    const product = await post('/inventory/products', owner, { ...scopeA(), categoryId: category.id, name: 'Indomie', sku: 'PUSH-1', sellingPrice: '300.00', currentStock: 6, lowStockThreshold: 5 });
+    const sell = async () => {
+      const created = await post('/sales', owner, { ...scopeA(), clientRequestId: randomUUID(), channel: 'CASH', items: [{ productId: product.id, quantity: 1 }] });
+      await post('/sales/' + created.id + '/confirm-cash', owner, { cashReceived: true });
+    };
+    await sell(); // 6 -> 5: reaches the level
+    assert.equal(pushes.length, 1);
+    const sentTo = pushes[0].map(message => message.to).sort();
+    assert.deepEqual(sentTo, [deadPhone, ownerPhone].sort());   // not the cashier's phone, not the other business
+    const message = pushes[0].find(item => item.to === ownerPhone);
+    assert.equal(message.title, 'Low stock: Indomie');
+    assert.match(message.body, /^5 left in .+\. Time to restock\.$/);
+    assert.deepEqual(message.data, { type: 'low-stock', businessId: businessA.id, branchId: branchA.id });
+    assert.equal(message.channelId, 'stock');
+    // The phone the push service says is gone has been forgotten.
+    assert.equal(await prisma.pushDevice.count({ where: { token: deadPhone } }), 0);
+    assert.equal(await prisma.pushDevice.count({ where: { token: ownerPhone } }), 1);
+
+    await sell(); // 5 -> 4: already told, no second push
+    assert.equal(pushes.length, 1);
+
+    // Sign-out: only the person a phone is registered to can remove it.
+    assert.deepEqual(await del('/notifications/devices', cashier.token, { token: ownerPhone }), { removed: false });
+    assert.deepEqual(await del('/notifications/devices', owner, { token: ownerPhone }), { removed: true });
+    await post('/inventory/products/' + product.id + '/restock', owner, { ...scopeA(), quantity: 10 });
+    for (let i = 0; i < 9; i++) await sell(); // 14 -> 5 again, but no phone is registered now
+    assert.equal(pushes.length, 1);
+  } finally { globalThis.fetch = realFetch; }
+});

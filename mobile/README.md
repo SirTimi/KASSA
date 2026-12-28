@@ -41,6 +41,37 @@ The first Android build creates the signing key for `com.kassa.pos` and stores i
 
 Version numbers for store builds are kept by EAS and go up by one on each production build.
 
+## Push notifications (low-stock alerts)
+
+Owners get a phone notification when a product reaches its low-stock level.
+The app registers the phone after an owner signs in and the API sends through
+Expo's push service. Each store needs its own credentials, set up once:
+
+**Android (Firebase)**
+
+1. In the Firebase console, create a project and add an Android app with the
+   package name `com.kassa.pos`. Download `google-services.json`.
+2. Give the file to EAS as a secret file variable (it is git-ignored on purpose):
+
+   ```sh
+   eas env:create --name GOOGLE_SERVICES_JSON --type file --value ./google-services.json --environment production --environment preview --environment development --visibility secret
+   ```
+
+   `app.config.js` picks it up at build time. A copy placed in this folder is
+   used for local builds.
+3. In Firebase, Project settings > Service accounts > Generate new private key.
+   Run `eas credentials`, choose Android > production > Google Service Account >
+   Manage your Google Service Account Key for Push Notifications (FCM V1), and
+   upload that key. Do not commit it.
+
+**iOS (Apple)**
+
+Run the next `eas build --platform ios` and answer yes when EAS offers to set
+up push notifications; it creates the Apple push key for you.
+
+Builds without these still work; that phone simply receives no push
+notifications. Push notifications cannot be tested on a simulator or in Expo Go.
+
 ## Checks
 
 ```bash
