@@ -43,3 +43,7 @@ example
 # generated native folders
 /ios
 /android
+
+# Firebase config for Android push notifications. Supplied to EAS as a file
+# variable (GOOGLE_SERVICES_JSON), not committed.
+google-services.json

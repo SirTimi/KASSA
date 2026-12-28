@@ -3,6 +3,7 @@ import { Alert, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { router } from 'expo-router';
 import { fetch as expoFetch } from 'expo/fetch';
+import { forgetPushToken, registeredPushToken } from './push';
 import type { File } from 'expo-file-system';
 
 export type KassaScope = {
@@ -391,6 +392,12 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
 
   const signOut = useCallback(async () => {
     const token = latestRefresh.current ?? currentRefresh.current ?? remembered.current?.refreshToken;
+    // Stop push notifications to this phone before the sign-in is thrown away.
+    const pushToken = registeredPushToken();
+    if (pushToken && accessToken) {
+      void http('notifications/devices', accessToken, { token: pushToken }, 'DELETE').catch(() => undefined);
+      forgetPushToken();
+    }
     clearMemory();
     setRestoreError('');
     const cleared = persist(null).then(() => true, () => false);
@@ -401,7 +408,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     if (!localCleared && !serverRevoked) {
       Alert.alert('Sign-out warning', 'Secure storage could not be cleared and the session could not be revoked. Reconnect and sign out again before sharing this device.');
     }
-  }, [clearMemory, persist]);
+  }, [clearMemory, persist, accessToken]);
 
   const refreshAccess = useCallback(async (token: string): Promise<string> => {
     if (currentRefresh.current !== token) throw new Error('Your session changed. Sign in again.');

@@ -9,6 +9,7 @@ import { HealthModule } from './health/health.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { SalesModule } from './sales/sales.module';
 import { CustomersModule } from './customers/customers.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { StaffBranchesModule } from './staff-branches/staff-branches.module';
 import { ReportsModule } from './reports/reports.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -33,6 +34,7 @@ import { ExpensesModule } from './expenses/expenses.module';
     ...(process.env.KASSA_PAYSTACK_ENABLED === 'true' ? [PaystackModule] : []),
     CustomersModule,
     StaffBranchesModule,
+    NotificationsModule,
     ReportsModule,
     SupportModule,
     ExpensesModule,
