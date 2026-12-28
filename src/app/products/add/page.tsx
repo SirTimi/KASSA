@@ -15,6 +15,7 @@ import {
 import KassaSidebar from "@/components/KassaSidebar";
 import Link from "next/link";
 import { getInventoryContext, getInventoryCategories, kassaPost, type InventoryCategory, type InventoryContext } from "@/lib/inventory-client";
+import { uploadProductPhoto } from "@/lib/product-image";
 
 export default function AddProductPage() {
   const [form, setForm] = useState({
@@ -34,6 +35,15 @@ export default function AddProductPage() {
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [photoNote, setPhotoNote] = useState("");
+  function choosePhoto(file: File | undefined) {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhoto(file ?? null);
+    setPhotoPreview(file ? URL.createObjectURL(file) : "");
+    setPhotoNote("");
+  }
   const [error, setError] = useState("");
   const [categories, setCategories] = useState<InventoryCategory[]>([]);
   const [inventoryContext, setInventoryContext] = useState<InventoryContext | null>(null);
@@ -91,7 +101,7 @@ export default function AddProductPage() {
     setError("");
     setSaving(true);
     try {
-      await kassaPost("/api/inventory/products", {
+      const created = await kassaPost<{ id: string }>("/api/inventory/products", {
         businessId: inventoryContext.businessId, branchId: inventoryContext.branchId,
         name: form.name.trim(), sku: form.sku.trim(), barcode: form.barcode.trim() || undefined,
         categoryId: form.category,
@@ -101,6 +111,14 @@ export default function AddProductPage() {
         currentStock, lowStockThreshold,
         expiryDate: form.expiryDate || undefined,
       });
+      if (photo) {
+        // The product is saved either way; a photo that fails can be added later from Manage product.
+        try { await uploadProductPhoto(inventoryContext, created.id, photo); }
+        catch (cause) {
+          setPhotoNote("The product was saved, but its photo was not: " + (cause instanceof Error ? cause.message : "upload failed") +
+            " You can add it from Products > Manage product.");
+        }
+      }
       setSaved(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to save the product.");
@@ -421,30 +439,29 @@ export default function AddProductPage() {
             {/* ================= PRODUCT IMAGE ================= */}
             <div className="border-t border-gray-100 pt-6">
               <h2 className="text-base md:text-lg font-semibold text-gray-900 mb-4">
-                Product image
+                Product photo <span className="text-sm font-normal text-gray-400">(optional)</span>
               </h2>
 
-              <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-gray-200 rounded-lg py-10 cursor-pointer hover:border-emerald-400 transition-colors">
-                <Upload
-                  size={18}
-                  className="text-gray-400 mb-1"
-                />
-
-                <span className="text-sm font-medium text-emerald-700">
-                  Product images coming soon
-                </span>
-
-                <span className="text-xs text-gray-400">
-                  Optional · JPG or PNG
-                </span>
-
-                <input
-                  type="file"
-                  disabled
-                  accept="image/jpeg,image/png"
-                  className="hidden"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                {photoPreview ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- a local preview of the chosen file
+                  <img src={photoPreview} alt="Chosen product photo" className="h-24 w-24 rounded-lg border border-gray-200 object-cover"/>
+                ) : (
+                  <div className="flex h-24 w-24 items-center justify-center rounded-lg border-2 border-dashed border-gray-200 text-gray-400">
+                    <Upload size={18}/>
+                  </div>
+                )}
+                <div>
+                  <label htmlFor="product-photo" className="inline-flex cursor-pointer rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-gray-50">
+                    {photo ? "Choose a different photo" : "Choose photo"}
+                  </label>
+                  <input id="product-photo" type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={saving}
+                    onChange={(e) => choosePhoto(e.target.files?.[0])}/>
+                  {photo && <button type="button" className="ml-3 text-sm font-medium text-gray-600 underline" onClick={() => choosePhoto(undefined)}>Remove</button>}
+                  <p className="mt-2 text-xs text-gray-500">JPG, PNG or WebP. Large photos are made smaller before upload.</p>
+                </div>
+              </div>
+              {photoNote && <p role="status" className="mt-3 text-sm text-amber-800">{photoNote}</p>}
             </div>
           </div>
 

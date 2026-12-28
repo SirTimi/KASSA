@@ -172,6 +172,7 @@ export function KassaDemoProvider({ children }: { children: React.ReactNode }) {
         stock: reservedStock?.get(item.id) ?? item.stock,
         category: item.category, icon: '▣', sku: item.sku,
         barcode: item.barcode, lowStockThreshold: item.lowStockThreshold,
+        imageVersion: item.imageVersion ?? null,
       })).filter(item => Number.isFinite(item.price) && item.price >= 0));
       setCatalogSource('live');
       setCatalogError(null);

@@ -10,6 +10,7 @@ import {
   InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
 import { checkBulkRow } from './bulk-products';
+import { MAX_PRODUCT_IMAGE_SIZE, readProductImage, removeProductImage, saveProductImage } from './product-images';
 import { checkLowStock, dateOnly, parseExpiryDate } from './low-stock-alerts';
 
 function stockStatus(quantity: number, threshold: number) {
@@ -184,9 +185,52 @@ export class InventoryService {
         stock: quantity,
         lowStockThreshold: product.lowStockThreshold,
         expiryDate: dateOnly(product.expiryDate),
+        // Changes whenever the photo does; null when there is none.
+        imageVersion: product.imageObject && product.imageUpdatedAt ? String(product.imageUpdatedAt.valueOf()) : null,
         status: stockStatus(quantity, product.lowStockThreshold),
       };
     });
+  }
+
+  /** Sets or replaces a product's photo. Same permission as adding a product. */
+  async setProductImage(userId: string, productId: string, scope: InventoryScopeQueryDto, file?: { size: number; buffer: Buffer }) {
+    await this.requireBranch(userId, scope.businessId, scope.branchId, true);
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, businessId: scope.businessId, archivedAt: null }, select: { id: true, imageObject: true },
+    });
+    if (!product) throw new NotFoundException('Active product not found in this business');
+    if (!file?.buffer?.length || file.size > MAX_PRODUCT_IMAGE_SIZE) throw new BadRequestException('Choose a photo of up to 1 MB');
+    const objectName = await saveProductImage(scope.businessId, productId, file.buffer);
+    const imageUpdatedAt = new Date();
+    await this.prisma.product.update({ where: { id: productId }, data: { imageObject: objectName, imageUpdatedAt } });
+    if (product.imageObject) await removeProductImage(scope.businessId, productId, product.imageObject);
+    return { id: productId, imageVersion: String(imageUpdatedAt.valueOf()) };
+  }
+
+  async deleteProductImage(userId: string, productId: string, scope: InventoryScopeQueryDto) {
+    await this.requireBranch(userId, scope.businessId, scope.branchId, true);
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, businessId: scope.businessId }, select: { id: true, imageObject: true },
+    });
+    if (!product) throw new NotFoundException('Product not found in this business');
+    if (product.imageObject) {
+      await this.prisma.product.update({ where: { id: productId }, data: { imageObject: null, imageUpdatedAt: null } });
+      await removeProductImage(scope.businessId, productId, product.imageObject);
+    }
+    return { id: productId, imageVersion: null };
+  }
+
+  /** Any member of the business may see product photos: cashiers need them while selling. */
+  async productImage(userId: string, productId: string, businessId: string) {
+    const member = await this.prisma.businessMembership.findUnique({
+      where: { businessId_userId: { businessId, userId } }, select: { id: true },
+    });
+    if (!member) throw new ForbiddenException('Not a member of this business');
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, businessId }, select: { imageObject: true },
+    });
+    if (!product?.imageObject) throw new NotFoundException('This product has no photo');
+    return readProductImage(businessId, productId, product.imageObject);
   }
 
   /**

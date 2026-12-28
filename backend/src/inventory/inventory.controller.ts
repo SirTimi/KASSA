@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Patch, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
@@ -67,6 +69,39 @@ export class InventoryController {
   @ApiOperation({ summary: 'Add up to 100 products from a spreadsheet, reporting each row (Owner only)' })
   bulkProducts(@Req() req: AuthenticatedRequest, @Body() dto: BulkProductsDto) {
     return this.inventory.bulkCreateProducts(req.userId, dto);
+  }
+
+  @Post('products/:productId/image')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1024 * 1024, files: 1 } }))
+  @ApiOperation({ summary: 'Set or replace a product photo (PNG, JPEG or WebP up to 1 MB)' })
+  setImage(
+    @Req() req: AuthenticatedRequest, @Param('productId', ParseUUIDPipe) productId: string,
+    @Query() query: InventoryScopeQueryDto,
+    @UploadedFile() file?: { originalname: string; mimetype: string; size: number; buffer: Buffer },
+  ) {
+    return this.inventory.setProductImage(req.userId, productId, query, file);
+  }
+
+  @Delete('products/:productId/image')
+  @ApiOperation({ summary: 'Remove a product photo' })
+  removeImage(@Req() req: AuthenticatedRequest, @Param('productId', ParseUUIDPipe) productId: string, @Query() query: InventoryScopeQueryDto) {
+    return this.inventory.deleteProductImage(req.userId, productId, query);
+  }
+
+  @Get('products/:productId/image')
+  @ApiOperation({ summary: 'A product photo, for any member of the business' })
+  async image(
+    @Req() req: AuthenticatedRequest, @Param('productId', ParseUUIDPipe) productId: string,
+    @Query('businessId', ParseUUIDPipe) businessId: string, @Res() res: Response,
+  ) {
+    const photo = await this.inventory.productImage(req.userId, productId, businessId);
+    res.setHeader('Content-Type', photo.mime);
+    res.setHeader('Content-Disposition', 'inline');
+    // The address carries a version that changes with the photo, so a copy can be kept for a day.
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.end(photo.bytes);
   }
 
   @Patch('products/:productId')

@@ -92,14 +92,16 @@ export function StatusChip({ label, color = 'green' }: {
   </View>;
 }
 
-export function RecordRow({ title, subtitle, amount, status, tone, detail, onPress }: {
+export function RecordRow({ title, subtitle, amount, status, tone, detail, onPress, leading }: {
   title: string; subtitle: string; amount?: string; status?: string; tone?: 'green' | 'orange' | 'red' | 'gray';
   detail?: string; onPress?: () => void;
+  /** Shown in place of the initials, e.g. a product photo. */
+  leading?: React.ReactNode;
 }) {
   const body = <View style={styles.recordRow}>
-    <View style={styles.avatar}><Text style={styles.avatarText}>
+    {leading ?? <View style={styles.avatar}><Text style={styles.avatarText}>
       {title.trim().split(/\s+/).slice(0, 2).map(word => word[0]?.toUpperCase()).join('') || 'KS'}
-    </Text></View>
+    </Text></View>}
     <View style={styles.recordText}>
       <Text numberOfLines={1} style={styles.recordTitle}>{title}</Text>
       <Text numberOfLines={2} style={styles.recordSubtitle}>{subtitle}</Text>

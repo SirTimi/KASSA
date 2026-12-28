@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { C, naira } from '@/components/kassa-demo/theme';
+import { ProductPhoto } from '@/components/kassa-demo/product-photo';
 import { KScreen } from '@/components/kassa-demo/ui';
 import { useCurrentTime } from '@/hooks/use-current-time';
 
@@ -218,7 +219,9 @@ export default function NewSale() {
                   accessibilityLabel={'View details for ' + item.name}
                   onPress={() => router.push({ pathname: '/cashier/product-detail', params: { id: item.id } })}
                   style={s.productImage}>
-                  <ProductIcon category={item.category}/>
+                  {item.imageVersion
+                    ? <ProductPhoto product={item} size={86} radius={8}/>
+                    : <ProductIcon category={item.category}/>}
                   {quantity > 0 && <View style={s.selectedCount}>
                     <Text style={s.selectedCountText}>{quantity} selected</Text>
                   </View>}

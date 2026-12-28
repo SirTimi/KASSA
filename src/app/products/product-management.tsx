@@ -5,6 +5,7 @@ import {
   formatNaira, getProductHistory, mutateInventoryProduct,
   type InventoryContext, type InventoryProduct, type ProductHistory,
 } from "@/lib/inventory-client";
+import { productImageUrl, removeProductPhoto, uploadProductPhoto } from "@/lib/product-image";
 
 type Props = {
   product: InventoryProduct;
@@ -87,6 +88,24 @@ export default function ProductManagement({ product, context, categories, onClos
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [imageVersion, setImageVersion] = useState(product.imageVersion ?? null);
+  const [photoChanged, setPhotoChanged] = useState(false);
+  async function changePhoto(file: File | undefined) {
+    if (!file || busy) return;
+    setBusy(true); setError("");
+    try { setImageVersion(await uploadProductPhoto(context, product.id, file)); setPhotoChanged(true); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "The photo could not be saved."); }
+    finally { setBusy(false); }
+  }
+  async function removePhoto() {
+    if (busy || !window.confirm("Remove this product's photo?")) return;
+    setBusy(true); setError("");
+    try { await removeProductPhoto(context, product.id); setImageVersion(null); setPhotoChanged(true); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "The photo could not be removed."); }
+    finally { setBusy(false); }
+  }
+  // A photo change is saved at once; the list behind is refreshed when the panel closes.
+  const close = () => { if (photoChanged) onSaved(); else onClose(); };
   async function save(action: "edit" | "archive" | "adjust-stock", data: Record<string, unknown>) {
     if (busy) return;
     setBusy(true); setError("");
@@ -114,7 +133,7 @@ export default function ProductManagement({ product, context, categories, onClos
   ] as const;
   return <div role="dialog" aria-modal="true" aria-label="Manage product" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
     <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
-      <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-gray-900">{product.archivedAt ? "Restore product" : "Manage product"}</h2><button type="button" disabled={busy} onClick={onClose} className={secondaryClass}>Close</button></div>
+      <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-gray-900">{product.archivedAt ? "Restore product" : "Manage product"}</h2><button type="button" disabled={busy} onClick={close} className={secondaryClass}>Close</button></div>
       <p className="mt-1 text-sm text-gray-500">{product.name} · {context.branchName}</p>
       {product.archivedAt ? <div className="mt-5 space-y-3">
         <p className="text-sm text-gray-600">Restore this product to the business catalogue? Its previous stock and sale history will remain unchanged.</p>
@@ -126,6 +145,18 @@ export default function ProductManagement({ product, context, categories, onClos
           <button type="button" disabled={busy} className={mode === "history" ? actionClass : secondaryClass} onClick={() => { setMode("history"); setError(""); }}>History</button>
         </div>
         {mode === "history" ? <ProductHistoryPanel product={product} context={context}/> : mode === "edit" ? <form onSubmit={e => { e.preventDefault(); saveDetails(); }} className="space-y-3">
+          <div className="flex flex-wrap items-center gap-4 rounded-lg border border-gray-100 p-3">
+            {imageVersion ? (
+              // eslint-disable-next-line @next/next/no-img-element -- served by our own signed-in route
+              <img src={productImageUrl(context.businessId, { id: product.id, imageVersion })} alt={"Photo of " + product.name} className="h-20 w-20 rounded-lg border border-gray-200 object-cover"/>
+            ) : <div className="flex h-20 w-20 items-center justify-center rounded-lg border-2 border-dashed border-gray-200 text-xs text-gray-400">No photo</div>}
+            <div className="space-x-3 text-sm">
+              <label htmlFor="manage-product-photo" className="cursor-pointer font-medium text-emerald-800 underline">{imageVersion ? "Change photo" : "Add photo"}</label>
+              <input id="manage-product-photo" type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={busy}
+                onChange={e => { void changePhoto(e.target.files?.[0]); e.target.value = ""; }}/>
+              {imageVersion && <button type="button" disabled={busy} className="font-medium text-red-700 underline" onClick={() => void removePhoto()}>Remove photo</button>}
+            </div>
+          </div>
           <p className="text-xs text-gray-500">Product details apply across all branches.</p>
           {fields.map(([key, label, maxLength]) => <label key={key} className="block text-sm font-medium text-gray-700">{label}
             <input disabled={busy} className={fieldClass} maxLength={maxLength} value={form[key]} onChange={e => setForm(v => ({ ...v, [key]: e.target.value }))}/>

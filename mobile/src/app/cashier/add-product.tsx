@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { isCalendarDate } from '@/components/kassa-demo/stock-alerts';
+import type { File } from 'expo-file-system';
+import { choosePhotoSource, ProductPhoto, productPhotoPath } from '@/components/kassa-demo/product-photo';
 import { useKassaSession } from '@/components/kassa-demo/api';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { C } from '@/components/kassa-demo/theme';
@@ -29,6 +31,7 @@ export default function AddProduct() {
   const [stock, setStock] = useState('0');
   const [threshold, setThreshold] = useState('5');
   const [expiry, setExpiry] = useState('');
+  const [photo, setPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -93,7 +96,7 @@ export default function AddProduct() {
     }
     setBusy(true); setError('');
     try {
-      await session.request<ProductResult>('inventory/products', {
+      const created = await session.request<ProductResult>('inventory/products', {
         businessId: scope.businessId, branchId: scope.branchId,
         name: name.trim(), sku: sku.trim(),
         barcode: barcode.trim() || undefined,
@@ -102,8 +105,17 @@ export default function AddProduct() {
         currentStock: quantity, lowStockThreshold,
         expiryDate: expiry.trim() || undefined,
       });
+      // The product is saved either way; a photo that fails can be added later from Manage product.
+      let photoNote = '';
+      if (photo) {
+        try { await session.uploadReceipt(productPhotoPath(scope, created.id), photo); }
+        catch (cause) {
+          photoNote = ' Its photo was not saved (' + (cause instanceof Error ? cause.message : 'upload failed') +
+            '). Add it from Inventory > Manage product.';
+        }
+      }
       await store.refreshCatalog();
-      Alert.alert('Product added', name.trim() + ' was saved to inventory.', [
+      Alert.alert('Product added', name.trim() + ' was saved to inventory.' + photoNote, [
         { text: 'View products', onPress: () => router.replace('/cashier/inventory') },
       ]);
     } catch (cause) {
@@ -123,6 +135,20 @@ export default function AddProduct() {
 
     <Text style={s.label}>Product name</Text>
     <TextInput style={s.input} value={name} onChangeText={setName} placeholder="e.g. Orange Juice" placeholderTextColor={C.faint}/>
+
+    <Text style={s.label}>Product photo — optional</Text>
+    <View style={s.photoRow}>
+      <ProductPhoto size={72} radius={10} localUri={photo?.uri ?? null}/>
+      <View style={{ flex: 1, gap: 8 }}>
+        <Pressable accessibilityRole="button" disabled={busy}
+          onPress={() => choosePhotoSource(setPhoto, setError)} style={s.photoButton}>
+          <Text style={s.photoButtonText}>{photo ? 'Change photo' : 'Add photo'}</Text>
+        </Pressable>
+        {photo && <Pressable accessibilityRole="button" disabled={busy} onPress={() => setPhoto(null)}>
+          <Text style={s.photoRemove}>Remove</Text>
+        </Pressable>}
+      </View>
+    </View>
 
     <Text style={s.label}>SKU / Product code</Text>
     <TextInput style={s.input} value={sku} onChangeText={setSku} autoCapitalize="characters" placeholder="e.g. OJ-250" placeholderTextColor={C.faint}/>
@@ -175,6 +201,10 @@ export default function AddProduct() {
 }
 
 const s = StyleSheet.create({
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 16 },
+  photoButton: { alignSelf: 'flex-start', borderWidth: 1, borderColor: C.border, borderRadius: 9, paddingVertical: 10, paddingHorizontal: 14, backgroundColor: C.white },
+  photoButtonText: { color: C.green, fontWeight: '800', fontSize: 14 },
+  photoRemove: { color: C.muted, fontSize: 13, textDecorationLine: 'underline' },
   title: { fontSize: 27, fontWeight: '800', color: C.title, marginBottom: 4 },
   subtitle: { color: C.muted, fontSize: 14, marginBottom: 22 },
   label: { color: C.title, fontSize: 14, fontWeight: '800', marginTop: 13, marginBottom: 8 },

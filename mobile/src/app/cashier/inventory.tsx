@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { ProductPhoto } from '@/components/kassa-demo/product-photo';
 import { expiryLabel } from '@/components/kassa-demo/stock-alerts';
 import { useKassaSession, type KassaScope } from '@/components/kassa-demo/api';
 import InventoryProductManagement from '@/components/kassa-demo/inventory-product-management';
@@ -19,7 +20,7 @@ type Product = {
   price: string; stock: number; lowStockThreshold: number;
   barcode: string | null; brand: string | null; unit: string | null; description: string | null;
   costPrice: string | null; archivedAt: string | null;
-  expiryDate?: string | null;
+  expiryDate?: string | null; imageVersion?: string | null;
   status: 'In stock' | 'Low stock' | 'Out of stock';
 };
 type Category = {
@@ -298,6 +299,7 @@ export default function Inventory() {
           <RecordRow title={item.name}
             subtitle={'SKU: ' + item.sku + ' · ' + item.stock + ' units · ' + item.category}
             detail={expiryLabel(item.expiryDate) || undefined}
+            leading={item.imageVersion ? <ProductPhoto product={item} size={40} radius={20}/> : undefined}
             amount={money(item.price)} status={status}
             tone={status === 'In stock' ? 'green' : status === 'Low stock' ? 'orange' : 'red'}/>
           {scope?.myRole === 'Owner' && <View style={s.restockLink}>

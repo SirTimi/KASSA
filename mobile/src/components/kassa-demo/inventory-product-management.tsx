@@ -6,12 +6,14 @@ import { C } from './theme';
 import { DropdownFilter } from './dropdown-filter';
 import { InlineNotice, SmallAction } from './business-ui';
 import { isCalendarDate } from './stock-alerts';
+import type { File } from 'expo-file-system';
+import { choosePhotoSource, ProductPhoto, productPhotoPath } from './product-photo';
 
 type Product = {
   id: string; name: string; sku: string; barcode: string | null; categoryId: string | null;
   brand: string | null; unit: string | null; description: string | null;
   price: string; costPrice: string | null; stock: number; lowStockThreshold: number; archivedAt: string | null;
-  expiryDate?: string | null;
+  expiryDate?: string | null; imageVersion?: string | null;
 };
 type Props = {
   product: Product; scope: KassaScope; categories: { id: string; name: string; status: string }[];
@@ -33,6 +35,32 @@ export default function InventoryProductManagement({ product, scope, categories,
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [imageVersion, setImageVersion] = useState(product.imageVersion ?? null);
+  const [photoChanged, setPhotoChanged] = useState(false);
+  // A photo change is saved at once; the list behind is refreshed when this closes.
+  const close = () => { if (photoChanged) onSaved(); else onClose(); };
+  async function savePhoto(file: File) {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      await session.uploadReceipt(productPhotoPath(scope, product.id), file);
+      setImageVersion(String(Date.now())); setPhotoChanged(true);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'The photo could not be saved.'); }
+    finally { setBusy(false); }
+  }
+  function removePhoto() {
+    if (busy) return;
+    Alert.alert('Remove this photo?', undefined, [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => {
+        setBusy(true); setError('');
+        session.request(productPhotoPath(scope, product.id), undefined, 'DELETE')
+          .then(() => { setImageVersion(null); setPhotoChanged(true); })
+          .catch(cause => setError(cause instanceof Error ? cause.message : 'The photo could not be removed.'))
+          .finally(() => setBusy(false));
+      } },
+    ]);
+  }
   const activeCategories = categories.filter(c => c.status === 'Active');
   async function save(action: 'edit' | 'archive' | 'adjust-stock', data: Record<string, unknown>) {
     if (busy) return;
@@ -65,10 +93,10 @@ export default function InventoryProductManagement({ product, scope, categories,
     ['lowStockThreshold', 'Low-stock threshold', 9],
     ['expiryDate', 'Expiry date (YYYY-MM-DD, optional)', 10],
   ] as const;
-  return <Modal visible animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
+  return <Modal visible animationType="slide" onRequestClose={() => { if (!busy) close(); }}>
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <KCard>
-        <View style={styles.row}><Text style={styles.title}>{product.archivedAt ? 'Restore product' : 'Manage product'}</Text><SmallAction label="Close" secondary disabled={busy} onPress={onClose}/></View>
+        <View style={styles.row}><Text style={styles.title}>{product.archivedAt ? 'Restore product' : 'Manage product'}</Text><SmallAction label="Close" secondary disabled={busy} onPress={close}/></View>
         <Text style={styles.note}>{product.name} · {scope.branchName}</Text>
         {product.archivedAt ? <>
           <Text style={styles.note}>Restore this product to all branches? Stock and sales history will remain unchanged.</Text>
@@ -79,6 +107,14 @@ export default function InventoryProductManagement({ product, scope, categories,
             <SmallAction label="Correct stock" secondary={mode !== 'stock'} disabled={busy} onPress={() => { setMode('stock'); setError(''); }}/>
           </View>
           {mode === 'edit' ? <>
+            <View style={styles.photoRow}>
+              <ProductPhoto size={72} radius={10} product={imageVersion ? { id: product.id, imageVersion } : null}/>
+              <View style={{ gap: 8 }}>
+                <SmallAction secondary disabled={busy} label={imageVersion ? 'Change photo' : 'Add photo'}
+                  onPress={() => choosePhotoSource(file => { void savePhoto(file); }, setError)}/>
+                {!!imageVersion && <SmallAction secondary disabled={busy} label="Remove photo" onPress={removePhoto}/>}
+              </View>
+            </View>
             <Text style={styles.note}>Product details apply across all branches.</Text>
             {fields.map(([key, label, maxLength]) => <KField key={key} label={label} value={form[key]}
               onChangeText={v => { if (!busy) setForm(f => ({ ...f, [key]: v.slice(0, maxLength) })); }}/>)}
@@ -104,6 +140,7 @@ export default function InventoryProductManagement({ product, scope, categories,
   </Modal>;
 }
 const styles = StyleSheet.create({
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 12 },
   screen: { flex: 1, backgroundColor: C.white },
   content: { padding: 16, paddingTop: 48, paddingBottom: 48 },
   row: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 14 },

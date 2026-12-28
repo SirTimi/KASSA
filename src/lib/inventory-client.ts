@@ -24,6 +24,8 @@ export type InventoryProduct = {
   lowStockThreshold: number;
   /** Optional expiry date, YYYY-MM-DD. */
   expiryDate?: string | null;
+  /** Changes whenever the product photo does; null when there is no photo. */
+  imageVersion?: string | null;
   status: "In stock" | "Low stock" | "Out of stock";
 };
 
