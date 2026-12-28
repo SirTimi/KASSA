@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 // Only existing, authenticated business fields. No bank account edits or
@@ -45,4 +45,9 @@ export class UpdateBusinessSettingsDto {
   @Min(0)
   @Max(100)
   maxDiscountPercent?: number;
+
+  @ApiPropertyOptional({ description: 'Email the owner when a product reaches its low-stock level. Owner only.' })
+  @IsOptional()
+  @IsBoolean()
+  lowStockEmails?: boolean;
 }

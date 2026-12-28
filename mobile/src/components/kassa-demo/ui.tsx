@@ -20,7 +20,7 @@ export function KassaLogo({ compact = false, loginSize = false }: { compact?: bo
   </View>;
 }
 
-export function KScreen({ title, subtitle, children, nav = true, back = false, showBrand = true, loginSizedBrand = false }: { title?: string; subtitle?: string; children: React.ReactNode; nav?: boolean; back?: boolean; showBrand?: boolean; showPreviewLabel?: boolean; loginSizedBrand?: boolean }) {
+export function KScreen({ title, subtitle, children, nav = true, back = false, showBrand = true, loginSizedBrand = false, pinned }: { title?: string; subtitle?: string; children: React.ReactNode; nav?: boolean; back?: boolean; showBrand?: boolean; showPreviewLabel?: boolean; loginSizedBrand?: boolean; pinned?: React.ReactNode }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const pathname = usePathname();
@@ -36,6 +36,9 @@ export function KScreen({ title, subtitle, children, nav = true, back = false, s
   }, []);
   return <KassaBackground><KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
     {headerVisible && <KassaBusinessHeader logo={<KassaLogo compact />}/>}
+    {/* Stays in place while the rest of the screen scrolls underneath. */}
+    {pinned ? <View style={{ paddingHorizontal: 24, paddingTop: headerVisible ? 10 : Math.max(insets.top, 12) + 10, paddingBottom: 10,
+      backgroundColor: C.white, borderBottomWidth: 1, borderBottomColor: C.border }}>{pinned}</View> : null}
     <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingTop: headerVisible ? 12 : Math.max(insets.top, 12) + 14, paddingBottom: 36, paddingHorizontal: 24, flexGrow: 1 }}>
       {back ? <Pressable onPress={() => router.back()} style={{ marginBottom: 20, alignSelf: 'flex-start' }}><Text style={{ color: C.green, fontWeight: '700' }}>‹  Back</Text></Pressable> : null}

@@ -15,6 +15,7 @@ import {
 
 import KassaSidebar from "@/components/KassaSidebar";
 import { getInventoryContext, formatNaira } from "@/lib/inventory-client";
+import StockAlerts from "@/components/StockAlerts";
 import { getBranchToday, listSales, saleStatusLabel, type BranchToday, type SavedSale } from "@/lib/sales-client";
 import { hasBusinessAccess, selectedBusiness, type BusinessAccess } from "@/lib/kassa-permissions";
 import { profitAccessError } from "@/lib/profit-access";
@@ -339,6 +340,7 @@ export default function DashboardPage() {
 
         {/* Content */}
         <section className="w-full px-4 pb-8 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-10 lg:pt-12">
+          {canManageInventory && <StockAlerts/>}
           {/* Stats */}
           <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
             <StatCard

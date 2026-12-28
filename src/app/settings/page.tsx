@@ -191,6 +191,17 @@ export default function SettingsPage() {
     } finally { setSaving(false); }
   }
 
+  async function setLowStockEmails(enabled: boolean) {
+    if (!context || saving || loading || !isOwner) return;
+    setSaving(true); setError(""); setSuccess("");
+    try {
+      setSettings(await updateBusinessSettings(context.businessId, { lowStockEmails: enabled }));
+      setSuccess(enabled ? "Low-stock emails are on." : "Low-stock emails are off.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the low-stock email setting.");
+    } finally { setSaving(false); }
+  }
+
   async function saveDiscountLimit() {
     if (!context || saving || loading || !isOwner) return;
     const percent = Number(discountLimit);
@@ -721,6 +732,23 @@ export default function SettingsPage() {
                     {editingAccountId && <button type="button" onClick={resetAccountForm}
                       className="rounded-lg border border-gray-200 px-5 py-3 text-sm text-gray-700">Cancel edit</button>}
                   </div>
+                </div>
+              </section>
+            )}
+
+            {section === "Notifications" && isOwner && settings && (
+              <section className={cardClass}>
+                <h2 className="text-lg font-semibold text-gray-900">Low-stock alerts</h2>
+                <div className="mt-4 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-gray-900">Email me when a product runs low</p>
+                    <p className="mt-1 text-xs text-gray-500">
+                      One email to the business owner each time a sale takes a product down to its low-stock level.
+                      Low products are always listed on the dashboard, whether this is on or off.
+                    </p>
+                  </div>
+                  <Toggle label="Low-stock emails" checked={settings.lowStockEmails !== false}
+                    onChange={() => void setLowStockEmails(settings.lowStockEmails === false)}/>
                 </div>
               </section>
             )}

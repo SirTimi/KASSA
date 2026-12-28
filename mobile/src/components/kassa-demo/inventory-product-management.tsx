@@ -5,11 +5,13 @@ import { KCard, KField } from './ui';
 import { C } from './theme';
 import { DropdownFilter } from './dropdown-filter';
 import { InlineNotice, SmallAction } from './business-ui';
+import { isCalendarDate } from './stock-alerts';
 
 type Product = {
   id: string; name: string; sku: string; barcode: string | null; categoryId: string | null;
   brand: string | null; unit: string | null; description: string | null;
   price: string; costPrice: string | null; stock: number; lowStockThreshold: number; archivedAt: string | null;
+  expiryDate?: string | null;
 };
 type Props = {
   product: Product; scope: KassaScope; categories: { id: string; name: string; status: string }[];
@@ -25,6 +27,7 @@ export default function InventoryProductManagement({ product, scope, categories,
     categoryId: product.categoryId ?? '', brand: product.brand ?? '', unit: product.unit ?? '',
     description: product.description ?? '', sellingPrice: product.price,
     costPrice: product.costPrice ?? '', lowStockThreshold: String(product.lowStockThreshold),
+    expiryDate: product.expiryDate ?? '',
   });
   const [quantity, setQuantity] = useState(String(product.stock));
   const [reason, setReason] = useState('');
@@ -48,7 +51,8 @@ export default function InventoryProductManagement({ product, scope, categories,
     if (!form.name.trim() || !form.sku.trim() || !form.categoryId) return setError('Name, SKU and category are required.');
     if (!moneyPattern.test(form.sellingPrice.trim()) || (form.costPrice.trim() && !moneyPattern.test(form.costPrice.trim()))) return setError('Enter valid prices with up to two decimal places.');
     if (!/^\d+$/.test(form.lowStockThreshold) || Number(form.lowStockThreshold) > 100000000) return setError('Enter a valid whole low-stock threshold.');
-    void save('edit', { ...form, sellingPrice: form.sellingPrice.trim(), costPrice: form.costPrice.trim() || null, lowStockThreshold: Number(form.lowStockThreshold) });
+    if (form.expiryDate.trim() && !isCalendarDate(form.expiryDate.trim())) return setError('Enter the expiry date as YYYY-MM-DD, or leave it empty.');
+    void save('edit', { ...form, expiryDate: form.expiryDate.trim(), sellingPrice: form.sellingPrice.trim(), costPrice: form.costPrice.trim() || null, lowStockThreshold: Number(form.lowStockThreshold) });
   }
   function correctStock() {
     if (!/^\d+$/.test(quantity) || Number(quantity) > 100000000 || !reason.trim()) return setError('Enter a valid whole stock count and a reason.');
@@ -59,6 +63,7 @@ export default function InventoryProductManagement({ product, scope, categories,
     ['brand', 'Brand', 120], ['unit', 'Unit', 50], ['description', 'Description', 1000],
     ['sellingPrice', 'Selling price (₦)', 15], ['costPrice', 'Cost price (₦)', 15],
     ['lowStockThreshold', 'Low-stock threshold', 9],
+    ['expiryDate', 'Expiry date (YYYY-MM-DD, optional)', 10],
   ] as const;
   return <Modal visible animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

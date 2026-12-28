@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { isCalendarDate } from '@/components/kassa-demo/stock-alerts';
 import { useKassaSession } from '@/components/kassa-demo/api';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { C } from '@/components/kassa-demo/theme';
@@ -27,6 +28,7 @@ export default function AddProduct() {
   const [cost, setCost] = useState('');
   const [stock, setStock] = useState('0');
   const [threshold, setThreshold] = useState('5');
+  const [expiry, setExpiry] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -85,6 +87,10 @@ export default function AddProduct() {
       setError('Stock and low-stock threshold must be whole numbers between 0 and 100,000,000.');
       return;
     }
+    if (expiry.trim() && !isCalendarDate(expiry.trim())) {
+      setError('Enter the expiry date as YYYY-MM-DD, for example 2027-06-30, or leave it empty.');
+      return;
+    }
     setBusy(true); setError('');
     try {
       await session.request<ProductResult>('inventory/products', {
@@ -94,6 +100,7 @@ export default function AddProduct() {
         categoryId,
         sellingPrice: price.trim(), costPrice: cost.trim() || undefined,
         currentStock: quantity, lowStockThreshold,
+        expiryDate: expiry.trim() || undefined,
       });
       await store.refreshCatalog();
       Alert.alert('Product added', name.trim() + ' was saved to inventory.', [
@@ -155,6 +162,9 @@ export default function AddProduct() {
     <TextInput style={s.input} value={stock} onChangeText={setStock} keyboardType="number-pad"/>
     <Text style={s.label}>Low-stock alert at</Text>
     <TextInput style={s.input} value={threshold} onChangeText={setThreshold} keyboardType="number-pad"/>
+    <Text style={s.label}>Expiry date — optional</Text>
+    <TextInput style={s.input} value={expiry} onChangeText={setExpiry} autoCapitalize="none"
+      keyboardType="numbers-and-punctuation" placeholder="YYYY-MM-DD" placeholderTextColor={C.faint}/>
 
     {error ? <Text style={s.error}>{error}</Text> : null}
     <Pressable accessibilityRole="button" disabled={busy} onPress={() => { void save(); }}

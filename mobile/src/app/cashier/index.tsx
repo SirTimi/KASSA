@@ -7,6 +7,7 @@ import { KScreen } from '@/components/kassa-demo/ui';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { useKassaSession } from '@/components/kassa-demo/api';
 import { canAccess } from '@/components/kassa-demo/access';
+import { expiryLabel, stockAlertSummary, stockAlertsPath, type StockAlerts } from '@/components/kassa-demo/stock-alerts';
 
 type CashierDashboard = {
   scope: { businessId: string; branchId: string; timezone: string };
@@ -51,6 +52,9 @@ export default function CashierHome() {
   const canSell = canAccess(scope, 'Manage sales');
   const canViewTransactions = canAccess(scope, 'View transactions');
   const canAddProduct = canAccess(scope, 'Manage products & inventory');
+  const isOwner = scope?.myRole === 'Owner';
+  const [stockAlerts, setStockAlerts] = useState<StockAlerts | null>(null);
+  const [plan, setPlan] = useState<{ status: 'ACTIVE' | 'EXPIRED' | 'NOT_ACTIVE'; planName: string | null; expiresAt: string | null } | null>(null);
   const go = (path: string) => router.push(path as Href);
 
   const refresh = useCallback(async (isCurrent: () => boolean = () => true) => {
@@ -98,14 +102,28 @@ export default function CashierHome() {
     }
   }, [scope, financialAllowed, session]);
 
+  const request = session.request;
+  const businessId = scope?.businessId;
   // Refetch after each completed payment and whenever the cashier returns home.
   useFocusEffect(useCallback(() => {
     let active = true;
+    if (isOwner && businessId) {
+      // The plan line on the subscription card; the card still opens without it.
+      request<{ subscription: { status: 'ACTIVE' | 'EXPIRED' | 'NOT_ACTIVE'; planName: string | null; expiresAt: string | null } }>(
+        'billing/status?businessId=' + encodeURIComponent(businessId))
+        .then(data => { if (active) setPlan(data.subscription ?? null); })
+        .catch(() => { if (active) setPlan(null); });
+    }
+    if (scope && canAddProduct) {
+      request<StockAlerts>(stockAlertsPath(scope))
+        .then(data => { if (active) setStockAlerts(data); })
+        .catch(() => { if (active) setStockAlerts(null); });
+    }
     void refresh(() => active);
     void refreshProfit(() => active);
     void refreshOfflineQueue();
     return () => { active = false; };
-  }, [refresh, refreshProfit, refreshOfflineQueue]));
+  }, [refresh, refreshProfit, refreshOfflineQueue, isOwner, businessId, request, scope, canAddProduct]));
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -125,6 +143,21 @@ export default function CashierHome() {
     <KScreen showBrand={false} showPreviewLabel={false}>
       <Text style={s.greeting}>{greeting}, {firstName}</Text>
       <Text style={s.intro}>Ready to make today&apos;s sales quick and easy.</Text>
+
+      {canAddProduct && !!stockAlertSummary(stockAlerts) && (
+        <Pressable accessibilityRole="button" accessibilityLabel={'Stock alerts: ' + stockAlertSummary(stockAlerts) + '. Open inventory.'}
+          onPress={() => go('/cashier/inventory')} style={s.stockAlert}>
+          <SymbolView name={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }} size={19} tintColor={C.orange} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.stockAlertTitle}>{stockAlertSummary(stockAlerts)}</Text>
+            <Text style={s.planNote} numberOfLines={2}>
+              {[...(stockAlerts?.lowStock ?? []).slice(0, 3).map(item => item.name + ' (' + item.stock + ' left)'),
+                ...(stockAlerts?.expiring ?? []).slice(0, 2).map(item => item.name + ' (' + expiryLabel(item.expiryDate).toLowerCase() + ')')].join(', ')}
+            </Text>
+          </View>
+          <Text style={s.resumeArrow}>›</Text>
+        </Pressable>
+      )}
 
       <View style={s.sectionHeading}>
         <Text style={s.sectionTitle}>Today&apos;s Activity</Text>
@@ -177,6 +210,50 @@ export default function CashierHome() {
         </Pressable>
       </View> : null}
 
+      <Text style={[s.sectionTitle, s.actionsHeading]}>Quick Actions</Text>
+      <View style={s.actionsRow}>
+        {quickActions.filter(action =>
+          action.label === 'Transactions' ? canViewTransactions :
+          action.label === 'Add product' ? canAddProduct : canSell).map(action => (
+          <Pressable
+            key={action.label}
+            accessibilityRole="button"
+            accessibilityLabel={action.label}
+            style={s.quickAction}
+            onPress={() => go(action.route)}
+          >
+            <View style={s.actionIcon}>
+              <SymbolView name={action.icon} size={19} tintColor={C.green} />
+            </View>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+              style={s.actionText}>{action.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {count > 0 && (
+        <Pressable onPress={() => go('/cashier/new-sale')} style={s.resumeSale}>
+          <Text style={s.resumeText}>Resume current sale ({count} items)</Text>
+          <Text style={s.resumeArrow}>›</Text>
+        </Pressable>
+      )}
+
+      {isOwner && (
+        <Pressable accessibilityRole="button" accessibilityLabel="View subscription plans"
+          onPress={() => router.push({ pathname: '/cashier/settings', params: { section: 'billing' } })} style={s.planCard}>
+          <View style={s.actionIcon}>
+            <SymbolView name={{ ios: 'creditcard', android: 'credit_card', web: 'credit_card' }} size={19} tintColor={C.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.planTitle}>{plan ? (plan.status === 'ACTIVE' ? plan.planName || 'Active subscription' : plan.status === 'EXPIRED' ? 'Subscription expired' : 'Free plan') : 'Subscription'}</Text>
+            <Text style={s.planNote}>{plan?.status === 'ACTIVE' && plan.expiresAt
+              ? 'Renews or ends ' + new Date(plan.expiresAt).toLocaleDateString('en-NG') + ' · Manage plan'
+              : 'View plans and subscribe'}</Text>
+          </View>
+          <Text style={s.resumeArrow}>›</Text>
+        </Pressable>
+      )}
+
       <View style={[s.sectionHeading, s.recentHeading]}>
         <Text style={s.sectionTitle}>Recent Sales</Text>
         <Pressable
@@ -215,34 +292,6 @@ export default function CashierHome() {
         </Pressable>
       ))}
 
-      <Text style={[s.sectionTitle, s.actionsHeading]}>Quick Actions</Text>
-      <View style={s.actionsRow}>
-        {quickActions.filter(action =>
-          action.label === 'Transactions' ? canViewTransactions :
-          action.label === 'Add product' ? canAddProduct : canSell).map(action => (
-          <Pressable
-            key={action.label}
-            accessibilityRole="button"
-            accessibilityLabel={action.label}
-            style={s.quickAction}
-            onPress={() => go(action.route)}
-          >
-            <View style={s.actionIcon}>
-              <SymbolView name={action.icon} size={19} tintColor={C.green} />
-            </View>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
-              style={s.actionText}>{action.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {count > 0 && (
-        <Pressable onPress={() => go('/cashier/new-sale')} style={s.resumeSale}>
-          <Text style={s.resumeText}>Resume current sale ({count} items)</Text>
-          <Text style={s.resumeArrow}>›</Text>
-        </Pressable>
-      )}
-
       <Pressable onPress={() => go('/cashier/switch-branch')} style={s.branchLink}>
         <Text style={s.branchText}>Current branch: {scope.branchName}</Text>
         <Text style={s.branchAction}>Switch ›</Text>
@@ -252,6 +301,11 @@ export default function CashierHome() {
 }
 
 const s = StyleSheet.create({
+  stockAlert: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFF7E8', borderColor: '#F2D9A6', borderWidth: 1, borderRadius: 12, padding: 13, marginBottom: 18 },
+  stockAlertTitle: { color: C.title, fontSize: 14, fontWeight: '800' },
+  planCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12, padding: 13, marginTop: 14 },
+  planTitle: { color: C.title, fontSize: 14, fontWeight: '800' },
+  planNote: { color: C.muted, fontSize: 12, marginTop: 3 },
   greeting: { color: C.title, fontSize: 28, fontWeight: '800', letterSpacing: -0.45 },
   loginButton: { backgroundColor: C.green, borderRadius: 10, paddingVertical: 16, paddingHorizontal: 18, alignItems: 'center' },
   loginButtonText: { color: C.white, fontSize: 14, fontWeight: '800' },

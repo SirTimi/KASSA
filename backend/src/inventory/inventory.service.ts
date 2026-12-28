@@ -8,6 +8,7 @@ import {
   CategoryCreateDto, CategoryUpdateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
   InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
+import { checkLowStock, dateOnly, parseExpiryDate } from './low-stock-alerts';
 
 function stockStatus(quantity: number, threshold: number) {
   if (quantity === 0) return 'Out of stock';
@@ -180,9 +181,41 @@ export class InventoryService {
         costPrice: product.costPrice?.toString() ?? null,
         stock: quantity,
         lowStockThreshold: product.lowStockThreshold,
+        expiryDate: dateOnly(product.expiryDate),
         status: stockStatus(quantity, product.lowStockThreshold),
       };
     });
+  }
+
+  /**
+   * What needs the owner's attention in one branch: products at or below their
+   * low-stock level, and products that have expired or expire within 30 days.
+   */
+  async alerts(userId: string, query: InventoryScopeQueryDto) {
+    await this.requireBranch(userId, query.businessId, query.branchId);
+    const soon = new Date(Date.now() + 30 * 86_400_000);
+    const products = await this.prisma.product.findMany({
+      where: { businessId: query.businessId, archivedAt: null },
+      select: { id: true, name: true, sku: true, lowStockThreshold: true, expiryDate: true,
+        stock: { where: { branchId: query.branchId }, select: { quantity: true } } },
+      orderBy: { name: 'asc' },
+    });
+    const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z').valueOf();
+    const lowStock = products
+      .map(product => ({ id: product.id, name: product.name, sku: product.sku,
+        stock: product.stock[0]?.quantity ?? 0, lowStockThreshold: product.lowStockThreshold }))
+      .filter(product => product.stock <= product.lowStockThreshold)
+      .sort((a, b) => a.stock - b.stock);
+    const expiring = products
+      .filter(product => product.expiryDate && product.expiryDate <= soon)
+      .map(product => ({ id: product.id, name: product.name, sku: product.sku,
+        expiryDate: dateOnly(product.expiryDate)!, stock: product.stock[0]?.quantity ?? 0,
+        daysLeft: Math.round((product.expiryDate!.valueOf() - today) / 86_400_000) }))
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+    return {
+      lowStockCount: lowStock.length, expiringCount: expiring.length,
+      lowStock: lowStock.slice(0, 50), expiring: expiring.slice(0, 50),
+    };
   }
 
   async createProduct(userId: string, dto: ProductCreateDto) {
@@ -195,6 +228,8 @@ export class InventoryService {
     if (!dto.name.trim() || !dto.sku.trim()) {
       throw new BadRequestException('Product name and SKU are required');
     }
+    const expiryDate = parseExpiryDate(dto.expiryDate);
+    if (dto.expiryDate !== undefined && expiryDate === undefined) throw new BadRequestException('Enter a real expiry date (YYYY-MM-DD)');
     try {
       return await this.prisma.$transaction(async (tx) => {
         const product = await tx.product.create({
@@ -210,6 +245,7 @@ export class InventoryService {
             sellingPrice: dto.sellingPrice,
             costPrice: dto.costPrice ?? null,
             lowStockThreshold: dto.lowStockThreshold,
+            expiryDate: expiryDate ?? null,
           },
           select: { id: true, name: true, sku: true },
         });
@@ -250,6 +286,8 @@ export class InventoryService {
     });
     if (!category) throw new BadRequestException('Choose an active category from this business');
     if (!dto.name.trim() || !dto.sku.trim()) throw new BadRequestException('Product name and SKU are required');
+    const expiryDate = parseExpiryDate(dto.expiryDate);
+    if (dto.expiryDate !== undefined && expiryDate === undefined) throw new BadRequestException('Enter a real expiry date (YYYY-MM-DD)');
     // Compare as numbers of kobo so "500" and "500.00" are the same price.
     const kobo = (value: { toString(): string } | string | null | undefined) =>
       value === null || value === undefined || value === '' ? null : Math.round(Number(value.toString()) * 100);
@@ -269,6 +307,7 @@ export class InventoryService {
           ...(dto.unit !== undefined ? { unit: dto.unit?.trim() || null } : {}),
           ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
           ...(dto.costPrice !== undefined ? { costPrice: dto.costPrice } : {}),
+          ...(expiryDate !== undefined ? { expiryDate } : {}),
         },
        });
        if (updated.count === 1 && priceChanged) {
@@ -283,6 +322,8 @@ export class InventoryService {
        return updated;
       });
       if (result.count !== 1) throw new ConflictException('Product changed or was archived. Refresh and try again.');
+      // A changed alert level can put the product above or below it without any stock moving.
+      await checkLowStock(this.prisma, { businessId: dto.businessId, branchId: dto.branchId, productIds: [productId] });
       return { id: productId, message: 'Product updated' };
     } catch (error: unknown) {
       if ((error as { code?: string })?.code === 'P2002') throw new ConflictException('A product with this SKU or barcode already exists in the business');
@@ -315,7 +356,7 @@ export class InventoryService {
       throw new BadRequestException('Enter a valid whole stock quantity');
     }
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      const corrected = await this.prisma.$transaction(async (tx) => {
         const product = await tx.product.findFirst({
           where: { id: productId, businessId: dto.businessId, archivedAt: null },
           select: { id: true, lowStockThreshold: true },
@@ -337,6 +378,8 @@ export class InventoryService {
         }
         return { id: product.id, previousStock: previous, stock: dto.correctedStock, delta, status: stockStatus(dto.correctedStock, product.lowStockThreshold) };
       }, { isolationLevel: 'Serializable' });
+      await checkLowStock(this.prisma, { businessId: dto.businessId, branchId: dto.branchId, productIds: [productId] });
+      return corrected;
     } catch (error: unknown) {
       const code = (error as { code?: string })?.code;
       if (code === 'P2034' || code === 'P2002') throw new ConflictException('Stock changed concurrently. Refresh and recount before correcting.');
@@ -411,7 +454,7 @@ export class InventoryService {
     });
     if (!product) throw new NotFoundException('Product not found in this business');
 
-    return this.prisma.$transaction(async (tx) => {
+    const restocked = await this.prisma.$transaction(async (tx) => {
       const balance = await tx.stockBalance.upsert({
         where: { productId_branchId: { productId: product.id, branchId: dto.branchId } },
         create: { productId: product.id, branchId: dto.branchId, quantity: dto.quantity },
@@ -437,5 +480,8 @@ export class InventoryService {
         status: stockStatus(balance.quantity, product.lowStockThreshold),
       };
     });
+    // Back above its level: the next drop alerts again.
+    await checkLowStock(this.prisma, { businessId: dto.businessId, branchId: dto.branchId, productIds: [productId] });
+    return restocked;
   }
 }

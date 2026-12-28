@@ -1159,3 +1159,101 @@ test('a cashier can page back through their own sales beyond the newest 100', as
   const other = await memberOfA('paging-other', ['Manage sales']);
   assert.equal((await get('/sales/mine' + qs(scopeA()), other.token)).length, 0);
 });
+
+test('products can carry an optional expiry date, and impossible dates are refused', async () => {
+  const owner = await ownerAToken();
+  const category = await post('/inventory/categories', owner, { businessId: businessA.id, name: 'Expiry category' });
+  const base = { ...scopeA(), categoryId: category.id, sellingPrice: '500.00', currentStock: 20, lowStockThreshold: 5 };
+  const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  const dated = await post('/inventory/products', owner, { ...base, name: 'Syrup', sku: 'EXP-1', expiryDate: soon });
+  const plain = await post('/inventory/products', owner, { ...base, name: 'Bandage', sku: 'EXP-2' });
+  await post('/inventory/products', owner, { ...base, name: 'Bad date', sku: 'EXP-3', expiryDate: '2027-02-31' }, 400);
+  await post('/inventory/products', owner, { ...base, name: 'Bad format', sku: 'EXP-4', expiryDate: '31/12/2027' }, 400);
+  const find = async id => (await get('/inventory/products' + qs(scopeA()), owner)).find(product => product.id === id);
+  assert.equal((await find(dated.id)).expiryDate, soon);
+  assert.equal((await find(plain.id)).expiryDate, null);
+
+  // It shows in the alerts list because it expires within 30 days.
+  const alerts = await get('/inventory/alerts' + qs(scopeA()), owner);
+  const entry = alerts.expiring.find(product => product.id === dated.id);
+  assert.equal(entry.expiryDate, soon);
+  assert.ok(entry.daysLeft >= 9 && entry.daysLeft <= 10);
+  assert.equal(alerts.expiring.some(product => product.id === plain.id), false);
+
+  // Editing without the field leaves it alone; an empty string clears it.
+  const edit = { ...scopeA(), categoryId: category.id, name: 'Syrup', sku: 'EXP-1', sellingPrice: '500.00', lowStockThreshold: 5 };
+  await patch('/inventory/products/' + dated.id, owner, edit);
+  assert.equal((await find(dated.id)).expiryDate, soon);
+  await patch('/inventory/products/' + dated.id, owner, { ...edit, expiryDate: '2030-01-15' });
+  assert.equal((await find(dated.id)).expiryDate, '2030-01-15');
+  await patch('/inventory/products/' + dated.id, owner, { ...edit, expiryDate: '' });
+  assert.equal((await find(dated.id)).expiryDate, null);
+  // Another business cannot read these alerts.
+  await get('/inventory/alerts' + qs(scopeA()), b.accessToken, 403);
+});
+
+test('the owner is alerted once when a sale takes a product to its low-stock level, and again after a restock', async () => {
+  const owner = await ownerAToken();
+  const { onLowStock } = require('../src/inventory/low-stock-alerts');
+  const events = [];
+  onLowStock(async event => { events.push(event); });
+  const category = await post('/inventory/categories', owner, { businessId: businessA.id, name: 'Alert category' });
+  const product = await post('/inventory/products', owner, { ...scopeA(), categoryId: category.id, name: 'Heinz', sku: 'ALERT-1', sellingPrice: '3000.00', costPrice: '2000.00', currentStock: 7, lowStockThreshold: 5 });
+  const stamp = async () => (await prisma.stockBalance.findUnique({ where: { productId_branchId: { productId: product.id, branchId: branchA.id } } })).lowStockNotifiedAt;
+  const sell = async quantity => {
+    const created = await post('/sales', owner, { ...scopeA(), clientRequestId: randomUUID(), channel: 'CASH', items: [{ productId: product.id, quantity }] });
+    await post('/sales/' + created.id + '/confirm-cash', owner, { cashReceived: true });
+  };
+  const mine = () => events.filter(event => event.items.some(item => item.productId === product.id));
+
+  await sell(1); // 7 -> 6: still above the level of 5
+  assert.equal(await stamp(), null);
+  assert.equal(mine().length, 0);
+
+  await sell(1); // 6 -> 5: reaches the level
+  assert.ok(await stamp());
+  assert.equal(mine().length, 1);
+  assert.deepEqual({ ...mine()[0].items[0] }, { productId: product.id, name: 'Heinz', sku: 'ALERT-1', stock: 5, threshold: 5 });
+  assert.equal(mine()[0].branchId, branchA.id);
+
+  await sell(2); // 5 -> 3: already told, no second alert
+  assert.equal(mine().length, 1);
+  const alerts = await get('/inventory/alerts' + qs(scopeA()), owner);
+  assert.equal(alerts.lowStock.find(item => item.id === product.id).stock, 3);
+  assert.ok(alerts.lowStockCount >= 1);
+
+  // Restocking above the level clears the mark, so the next drop alerts again.
+  await post('/inventory/products/' + product.id + '/restock', owner, { ...scopeA(), quantity: 10 });
+  assert.equal(await stamp(), null);
+  assert.equal((await get('/inventory/alerts' + qs(scopeA()), owner)).lowStock.some(item => item.id === product.id), false);
+  // With email set up, that alert is also emailed to the owner (the mail server is replaced by a recorder).
+  const mailer = require('nodemailer');
+  const realTransport = mailer.createTransport;
+  const sent = [];
+  mailer.createTransport = () => ({ sendMail: async mail => { sent.push(mail); return { accepted: [mail.to] }; } });
+  Object.assign(process.env, { SMTP_HOST: 'smtp.example.com', SMTP_PORT: '465', SMTP_USER: 'alerts@example.com', SMTP_PASSWORD: 'x', SMTP_FROM: 'alerts@example.com' });
+  try {
+    await sell(8); // 13 -> 5
+    assert.equal(mine().length, 2);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, 'owner-a-' + suffix + '@example.com');
+    assert.match(sent[0].subject, /Low stock at .*: Heinz/);
+    assert.match(sent[0].text, /Heinz \(ALERT-1\): 5 left, alert level 5/);
+    // Switched off by the owner: the in-app alert still happens, the email does not.
+    await patch('/businesses/' + businessA.id + '/settings', owner, { lowStockEmails: false });
+    await post('/inventory/products/' + product.id + '/restock', owner, { ...scopeA(), quantity: 10 });
+    await sell(10); // 15 -> 5
+    assert.equal(mine().length, 3);
+    assert.equal(sent.length, 1);
+  } finally {
+    mailer.createTransport = realTransport;
+    for (const key of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM']) delete process.env[key];
+  }
+
+  // The email switch is the owner's alone, and is returned with the settings.
+  const manager = await memberOfA('alert-manager', ['Manage business settings']);
+  await patch('/businesses/' + businessA.id + '/settings', manager.token, { lowStockEmails: false }, 403);
+  await patch('/businesses/' + businessA.id + '/settings', owner, { lowStockEmails: false });
+  assert.equal((await get('/businesses/' + businessA.id + '/settings', owner)).lowStockEmails, false);
+  await patch('/businesses/' + businessA.id + '/settings', owner, { lowStockEmails: true });
+});

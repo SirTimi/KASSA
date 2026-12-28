@@ -3,6 +3,8 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView } from 'expo-symbols';
+import { canAccess } from './access';
+import { expiryLabel, stockAlertsPath, type StockAlerts } from './stock-alerts';
 import { useKassaSession } from './api';
 import { useKassaConnectivity } from './connectivity';
 import { useKassaDemo } from './store';
@@ -26,8 +28,10 @@ export function KassaBusinessHeader({ logo }: { logo: React.ReactNode }) {
 function BusinessHeaderContent({ logo }: { logo: React.ReactNode }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, scope } = useKassaSession();
+  const { user, scope, request } = useKassaSession();
   const { offlineQueue, syncingOfflineSales, offlineMode } = useKassaDemo();
+  const [stock, setStock] = useState<StockAlerts | null>(null);
+  const canSeeStock = canAccess(scope, 'Manage products & inventory');
   const { disconnected, connected } = useKassaConnectivity();
   const isOffline = disconnected || offlineMode;
   const [bellOpen, setBellOpen] = useState(false);
@@ -38,6 +42,11 @@ function BusinessHeaderContent({ logo }: { logo: React.ReactNode }) {
 
   const refresh = useCallback(async (isCurrent: () => boolean = () => true) => {
     if (!user || !scope) return;
+    if (canSeeStock) {
+      request<StockAlerts>(stockAlertsPath(scope))
+        .then(data => { if (isCurrent()) setStock(data); })
+        .catch(() => { if (isCurrent()) setStock(null); });
+    }
     try {
       const key = { userId: user.id, businessId: scope.businessId, branchId: scope.branchId };
       const [queue, rows] = await Promise.all([getOfflineSaleQueueStatus(key), getOfflineSales(key)]);
@@ -52,7 +61,8 @@ function BusinessHeaderContent({ logo }: { logo: React.ReactNode }) {
         setNotificationError('Local sale sync notifications are unavailable on this device.');
       }
     }
-  }, [user, scope]);
+  }, [user, scope, request, canSeeStock]);
+  const stockCount = canSeeStock ? (stock?.lowStockCount ?? 0) + (stock?.expiringCount ?? 0) : 0;
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -85,12 +95,13 @@ function BusinessHeaderContent({ logo }: { logo: React.ReactNode }) {
           size={21} tintColor={isOffline ? C.orange : connected ? C.green : C.muted}/>
       </View>
       <Pressable accessibilityRole="button"
-        accessibilityLabel={alerts ? 'Notifications, ' + alerts + ' unsynced offline sales' : 'Notifications'}
+        accessibilityLabel={'Notifications' + (alerts ? ', ' + alerts + ' unsynced offline sales' : '') +
+          (stockCount ? ', ' + stockCount + ' stock alerts' : '')}
         accessibilityState={{ expanded: bellOpen }}
         onPress={() => { void refresh(); setBellOpen(true); }}
         style={s.bell}>
         <SymbolView name={{ ios: 'bell', android: 'notifications_none', web: 'notifications_none' }} size={21} tintColor={C.muted}/>
-        {alerts > 0 && <View style={s.alertDot}/>}
+        {(alerts > 0 || stockCount > 0) && <View style={s.alertDot}/>}
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={'Open profile for ' + name}
         onPress={() => navigate('/cashier/profile')} style={s.avatar}>
@@ -108,8 +119,28 @@ function BusinessHeaderContent({ logo }: { logo: React.ReactNode }) {
             <Text style={s.notificationTitle}>Notifications</Text>
             {alerts > 0 && <Text style={s.alertCount}>{alerts} unsynced</Text>}
           </View>
-          <Text style={s.notificationSubtitle}>Sales recorded on this device</Text>
           <ScrollView nestedScrollEnabled style={s.notificationList}>
+            {stockCount > 0 && <>
+              <Text style={s.notificationSubtitle}>Stock in this branch</Text>
+              {(stock?.lowStock ?? []).slice(0, 8).map(item => <Pressable key={'low-' + item.id} accessibilityRole="button"
+                onPress={() => navigate('/cashier/inventory')} style={s.notificationRow}>
+                <SymbolView name={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }} size={19} tintColor={C.orange}/>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.notificationItemTitle}>{item.name} is {item.stock <= 0 ? 'out of stock' : 'low on stock'}</Text>
+                  <Text style={s.notificationItemDate}>{item.stock} left · alert level {item.lowStockThreshold}</Text>
+                </View>
+              </Pressable>)}
+              {(stock?.expiring ?? []).slice(0, 8).map(item => <Pressable key={'exp-' + item.id} accessibilityRole="button"
+                onPress={() => navigate('/cashier/inventory')} style={s.notificationRow}>
+                <SymbolView name={{ ios: 'calendar.badge.exclamationmark', android: 'event_busy', web: 'event_busy' }} size={19} tintColor={C.danger}/>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.notificationItemTitle}>{item.name}</Text>
+                  <Text style={s.notificationItemDate}>{expiryLabel(item.expiryDate)} · {item.stock} in stock</Text>
+                </View>
+              </Pressable>)}
+              {stockCount > 16 && <Text style={s.notificationItemDate}>More in Inventory.</Text>}
+            </>}
+            <Text style={s.notificationSubtitle}>Sales recorded on this device</Text>
             {!!notificationError && <Text style={s.warning}>{notificationError}</Text>}
             {!notificationError && !recent.length &&
               <Text style={s.notificationEmpty}>No local sync notifications.</Text>}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Share, StyleSheet, Switch, Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as SQLite from 'expo-sqlite';
 import * as Print from 'expo-print';
 import * as WebBrowser from 'expo-web-browser';
@@ -21,6 +21,7 @@ const sections: Section[] = [
 type BusinessSettings = {
   businessId: string; businessName: string; businessType: string;
   branchId: string | null; branchName: string; branchAddress: string; branchPhone: string;
+  lowStockEmails?: boolean;
 };
 type Bank = { id: string; bankName: string; accountNumber: string; accountName: string; isDefault: boolean };
 type BillingCycle = 'monthly' | 'quarterly' | 'annual';
@@ -178,7 +179,10 @@ function SettingsContent() {
   const canManageBusiness = canAccess(session.scope, 'Manage business settings');
   const availableSections = isOwner ? sections : (['Business profile', 'Notifications'] as Section[]);
   const userId = session.user?.id;
-  const [section, setSection] = useState<Section>('Business profile');
+  // The home screen's subscription card opens this screen on the billing section.
+  const { section: requested } = useLocalSearchParams<{ section?: string }>();
+  const [section, setSection] = useState<Section>(
+    requested === 'billing' && isOwner ? 'Subscription & Billing' : 'Business profile');
   const [menuOpen, setMenuOpen] = useState(false);
   const [profile, setProfile] = useState<BusinessSettings | null>(null);
   const [form, setForm] = useState({ businessName: '', businessType: '', branchAddress: '', branchPhone: '' });
@@ -240,6 +244,11 @@ function SettingsContent() {
         setBillingError(cause instanceof Error ? cause.message : 'Unable to load subscription billing.'); }
     } finally { if (alive()) setBillingLoading(false); }
   }, [businessId, isOwner, session]);
+
+  // Also when this screen was already open in the background.
+  useFocusEffect(useCallback(() => {
+    if (requested === 'billing' && isOwner) setSection('Subscription & Billing');
+  }, [requested, isOwner]));
 
   useFocusEffect(useCallback(() => {
     if (section !== 'Subscription & Billing' || !isOwner) return;
@@ -325,6 +334,18 @@ function SettingsContent() {
   function changeSection(next: Section) {
     setSection(next); setMenuOpen(false); setError(''); setSuccess('');
   }
+
+  const setLowStockEmails = async (enabled: boolean) => {
+    if (!businessId || !isOwner || busy) return;
+    setBusy(true); setError(''); setSuccess('');
+    try {
+      const saved = await request<BusinessSettings>('businesses/' + encodeURIComponent(businessId) + '/settings',
+        { lowStockEmails: enabled }, 'PATCH');
+      setProfile(current => current ? { ...current, lowStockEmails: saved.lowStockEmails } : current);
+      setSuccess(enabled ? 'Low-stock emails are on.' : 'Low-stock emails are off.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save the low-stock email setting.'); }
+    finally { setBusy(false); }
+  };
 
   const saveProfile = async () => {
     if (!businessId || !branchId || busy) return;
@@ -641,6 +662,12 @@ function SettingsContent() {
 
     {section === 'Notifications' && <KCard>
       <Text style={s.cardTitle}>Notifications</Text>
+      {isOwner && profile && <>
+        <Text style={s.groupTitle}>Low-stock alerts</Text>
+        <ToggleRow label="Email me when a product runs low"
+          description="One email to the business owner each time a sale takes a product down to its low-stock level. Low products always show on the home screen and under the bell."
+          value={profile.lowStockEmails !== false} onValueChange={value => { void setLowStockEmails(value); }}/>
+      </>}
       <Text style={s.cardNote}>Choose which alerts you would like to receive.</Text>
       <InlineNotice text="Preferences are saved on this device."/>
       <Text style={s.groupTitle}>Transaction alerts</Text>

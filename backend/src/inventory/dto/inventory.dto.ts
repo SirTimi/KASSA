@@ -133,6 +133,12 @@ export class ProductCreateDto {
   @Min(0)
   @Max(100000000)
   lowStockThreshold!: number;
+
+  @ApiPropertyOptional({ example: '2027-06-30', description: 'Optional expiry date (YYYY-MM-DD). Send an empty string to clear it.' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?$/)
+  expiryDate?: string;
 }
 
 export class RestockDto {

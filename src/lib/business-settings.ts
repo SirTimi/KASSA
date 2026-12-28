@@ -16,6 +16,8 @@ export type BusinessSettings = {
   payoutVerified: false;
   /** Highest discount (percent of subtotal) staff may give. The owner is not limited. */
   maxDiscountPercent: number;
+  /** Whether the owner is emailed when a product reaches its low-stock level. */
+  lowStockEmails?: boolean;
 };
 
 export function getBusinessSettings(businessId: string, branchId: string): Promise<BusinessSettings> {
@@ -28,7 +30,7 @@ export function getBusinessSettings(businessId: string, branchId: string): Promi
 export async function updateBusinessSettings(
   businessId: string,
   changes: Partial<Pick<BusinessSettings,
-    "businessName" | "businessType" | "branchId" | "branchAddress" | "branchPhone" | "payoutSchedule" | "maxDiscountPercent">>,
+    "businessName" | "businessType" | "branchId" | "branchAddress" | "branchPhone" | "payoutSchedule" | "maxDiscountPercent" | "lowStockEmails">>,
 ): Promise<BusinessSettings> {
   let response: Response;
   try {
