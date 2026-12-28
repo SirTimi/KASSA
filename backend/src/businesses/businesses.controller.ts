@@ -23,6 +23,8 @@ export class BusinessesController {
   }
 
   @Get('mine')
+  // Asked by the header, sidebar and body of every page, so it gets more room than the default.
+  @Throttle({ default: { ttl: 60_000, limit: 180 } })
   @ApiOperation({ summary: 'List only businesses to which the current user belongs' })
   mine(@Req() req: AuthenticatedRequest) {
     return this.businesses.myBusinesses(req.userId);

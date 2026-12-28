@@ -107,6 +107,8 @@ export class AuthController {
   }
 
   @Get('me')
+  // Asked by the header, sidebar and body of every page, so it gets more room than the default.
+  @Throttle({ default: { ttl: 60_000, limit: 180 } })
   @UseGuards(AccessTokenGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get the authenticated user profile' })

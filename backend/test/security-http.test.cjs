@@ -1508,3 +1508,37 @@ test('referrals: an owner gets a code, sign-ups with it are attributed, and only
   assert.notEqual(theirs.code, first.code);
   assert.equal(theirs.signedUp, 0);
 });
+
+test('rate limits: signed-in routes count per person, public routes still count per address', async () => {
+  // Everyone in a shop shares one internet address. Two fresh people from the
+  // same address must each get their own allowance on signed-in routes.
+  const { hash } = require('bcryptjs');
+  const person = async name => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4) } });
+    return tokenFor(user.id);
+  };
+  const first = await person('till-one'), second = await person('till-two');
+  // Any signed-in route on the default allowance (60 a minute) will do.
+  const mine = token => request('/support/my-thread', { token });
+  const statuses = [];
+  for (let i = 0; i < 61; i++) statuses.push((await mine(first)).status);
+  assert.equal(statuses.slice(0, 60).every(status => status === 200), true, 'the first 60 calls in a minute are served');
+  assert.equal(statuses[60], 429, 'the 61st call in the same minute is refused');
+  assert.equal((await mine(second)).status, 200, 'a second person at the same address is not affected');
+
+  // A made-up or tampered token gets no allowance of its own: it is counted by
+  // address like any signed-out caller (and is then refused as not signed in).
+  assert.equal((await mine(first.slice(0, -3) + 'abc')).status, 401);
+
+  // Sign-in stays limited per address even when valid tokens are attached,
+  // so a signed-in person gets no extra password guesses.
+  const guesses = [];
+  for (let i = 0; i < 12; i++) {
+    const response = await fetch(origin + '/api/v1/auth/login', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (i % 2 ? first : second) },
+      body: JSON.stringify({ email: 'nobody-' + suffix + '@example.com', password: 'Wrong-password-123!' }) });
+    guesses.push(response.status);
+  }
+  assert.equal(guesses.includes(429), true, 'sign-in attempts are cut off for the address: ' + guesses.join(','));
+  assert.equal(guesses.slice(-1)[0], 429);
+});
