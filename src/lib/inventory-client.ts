@@ -89,8 +89,22 @@ export async function inventoryFetch<T>(url: string): Promise<T> {
   return data as T;
 }
 
+// A page's header, sidebar and body each ask which business and branch the
+// person is in. Calls made within two seconds of each other share one request
+// instead of sending the same question three or four times per page.
+let recentMemberships: { at: number; request: Promise<Membership[]> } | null = null;
+function membershipsOnce(): Promise<Membership[]> {
+  const now = Date.now();
+  if (recentMemberships && now - recentMemberships.at < 2000) return recentMemberships.request;
+  const request = inventoryFetch<Membership[]>("/api/businesses/mine");
+  recentMemberships = { at: now, request };
+  // A failure is never reused: the next caller asks again.
+  request.catch(() => { if (recentMemberships?.request === request) recentMemberships = null; });
+  return request;
+}
+
 export async function getInventoryContext(): Promise<InventoryContext> {
-  const memberships = await inventoryFetch<Membership[]>("/api/businesses/mine");
+  const memberships = await membershipsOnce();
   if (!Array.isArray(memberships) || memberships.length === 0) {
     throw new Error("You need to set up a business before managing inventory.");
   }
