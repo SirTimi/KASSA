@@ -188,7 +188,7 @@ export default function SignUpPage() {
             </form>
           )}
           <form className={styles.form} onSubmit={handleSubmit} aria-busy={submitting} style={pending ? { display: "none" } : undefined}>
-            {referral && <p id="referral-notice" className={styles.referral} role="status">You were invited by a KASSA business. Referral code {referral} will be added when you set up your business.</p>}
+            {referral && <p id="referral-notice" className={styles.referral} role="status">You were invited by a KASSA business. Referral code {referral} will be added when you set up your business. That business will see your business name, the date you joined and whether you pay for a plan.</p>}
             <Field label="Full name" id="fullName" name="fullName" placeholder="e.g. Ada Okafor" autoComplete="name" maxLength={120} required icon={<User size={18} strokeWidth={1.7} />} />
             <div className={styles.contactRow}>
               <Field label="Email address" id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} required icon={<Mail size={18} strokeWidth={1.7} />} />
