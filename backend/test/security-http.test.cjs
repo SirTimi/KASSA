@@ -1257,3 +1257,52 @@ test('the owner is alerted once when a sale takes a product to its low-stock lev
   assert.equal((await get('/businesses/' + businessA.id + '/settings', owner)).lowStockEmails, false);
   await patch('/businesses/' + businessA.id + '/settings', owner, { lowStockEmails: true });
 });
+
+test('bulk product upload saves good rows, reports bad ones by row, and never changes existing products', async () => {
+  const owner = await ownerAToken();
+  await productInA(owner); // existing SKU RULES-1
+  const tag = randomUUID().slice(0, 6);
+  const rows = [
+    { name: 'Milk 1L', sku: 'BULK-1-' + tag, category: 'Bulk Dairy', sellingPrice: '1,500.00', costPrice: '₦1200', currentStock: '24', lowStockThreshold: '6', barcode: '61500' + tag, expiryDate: '2027-03-31' },
+    { name: 'Butter', sku: 'BULK-2-' + tag, category: 'bulk dairy', sellingPrice: 900, currentStock: 3 },           // numbers, defaults, same category in other case
+    { name: '', sku: 'BULK-3-' + tag, category: 'Bulk Dairy', sellingPrice: '100' },                                   // no name
+    { name: 'Cheese', sku: 'BULK-4-' + tag, category: 'Bulk Dairy', sellingPrice: 'twelve' },                          // bad price
+    { name: 'Copy', sku: 'bulk-1-' + tag, category: 'Bulk Dairy', sellingPrice: '10' },                                // SKU repeated in the file
+    { name: 'Existing', sku: 'RULES-1', category: 'Bulk Dairy', sellingPrice: '10' },                                  // SKU already in the business
+    { name: 'Yoghurt', sku: 'BULK-5-' + tag, category: 'Bulk Dairy', sellingPrice: '700', expiryDate: '2027-02-31' },  // impossible date
+    { name: 'Same barcode', sku: 'BULK-6-' + tag, category: 'Bulk Dairy', sellingPrice: '700', barcode: '61500' + tag }, // barcode used by row 0
+  ];
+  const before = await get('/inventory/products' + qs(scopeA()), owner);
+  const result = await post('/inventory/products/bulk', owner, { ...scopeA(), rows });
+  assert.equal(result.created, 2);
+  assert.equal(result.failed, 6);
+  assert.equal(result.createdCategories, 1);
+  assert.deepEqual(result.results.map(row => row.status), ['created', 'created', 'error', 'error', 'error', 'error', 'error', 'error']);
+  assert.match(result.results[2].message, /name is missing/);
+  assert.match(result.results[3].message, /Selling price/);
+  assert.match(result.results[4].message, /more than once/);
+  assert.match(result.results[5].message, /already exists/);
+  assert.match(result.results[6].message, /real date/);
+  assert.match(result.results[7].message, /already exists/);
+
+  const after = await get('/inventory/products' + qs(scopeA()), owner);
+  assert.equal(after.length, before.length + 2);
+  const milk = after.find(product => product.sku === 'BULK-1-' + tag);
+  assert.deepEqual([milk.price, milk.costPrice, milk.stock, milk.lowStockThreshold, milk.expiryDate, milk.category],
+    ['1500', '1200', 24, 6, '2027-03-31', 'Bulk Dairy']);
+  const butter = after.find(product => product.sku === 'BULK-2-' + tag);
+  assert.deepEqual([butter.price, butter.stock, butter.lowStockThreshold, butter.category], ['900', 3, 5, 'Bulk Dairy']);
+  // The existing product was not touched.
+  const existing = after.find(product => product.sku === 'RULES-1');
+  assert.equal(existing.name, before.find(product => product.sku === 'RULES-1').name);
+  // Stock arrived with an audit entry.
+  const movement = await prisma.stockMovement.findFirst({ where: { productId: milk.id } });
+  assert.deepEqual([movement.delta, movement.reason, movement.note], [24, 'INITIAL_STOCK', 'Bulk upload']);
+
+  // Owner only, own business only, at most 100 rows.
+  const stocker = await memberOfA('bulk-stocker', ['Manage products & inventory']);
+  await post('/inventory/products/bulk', stocker.token, { ...scopeA(), rows: [rows[0]] }, 403);
+  await post('/inventory/products/bulk', b.accessToken, { ...scopeA(), rows: [rows[0]] }, 403);
+  await post('/inventory/products/bulk', owner, { ...scopeA(), rows: Array.from({ length: 101 }, () => rows[0]) }, 400);
+  await post('/inventory/products/bulk', owner, { ...scopeA(), rows: [] }, 400);
+});

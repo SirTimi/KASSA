@@ -1,8 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
-import {
-  IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID,
-  Matches, Max, MaxLength, Min,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class InventoryScopeQueryDto {
   @ApiProperty({ format: 'uuid' })
@@ -139,6 +136,19 @@ export class ProductCreateDto {
   @IsString()
   @Matches(/^(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?$/)
   expiryDate?: string;
+}
+
+/**
+ * Up to 100 spreadsheet rows at a time. Rows are checked one by one in the
+ * service so a mistake in one row is reported for that row instead of
+ * rejecting the whole upload.
+ */
+export class BulkProductsDto extends InventoryScopeQueryDto {
+  @ApiProperty({ type: [Object], maxItems: 100 })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  rows!: Record<string, unknown>[];
 }
 
 export class RestockDto {

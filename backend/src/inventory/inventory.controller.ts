@@ -1,8 +1,10 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Patch, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
 import { InventoryService } from './inventory.service';
 import {
+  BulkProductsDto,
   CategoryCreateDto, CategoryDeleteDto, CategoryUpdateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
   InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
@@ -58,6 +60,13 @@ export class InventoryController {
   @ApiOperation({ summary: 'Create a product and opening branch stock movement (Owner only)' })
   createProduct(@Req() req: AuthenticatedRequest, @Body() dto: ProductCreateDto) {
     return this.inventory.createProduct(req.userId, dto);
+  }
+
+  @Post('products/bulk')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: 'Add up to 100 products from a spreadsheet, reporting each row (Owner only)' })
+  bulkProducts(@Req() req: AuthenticatedRequest, @Body() dto: BulkProductsDto) {
+    return this.inventory.bulkCreateProducts(req.userId, dto);
   }
 
   @Patch('products/:productId')
