@@ -7,6 +7,7 @@ import { KScreen } from '@/components/kassa-demo/ui';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { useKassaSession } from '@/components/kassa-demo/api';
 import { canAccess } from '@/components/kassa-demo/access';
+import { profitNeedsPlan } from '@/components/kassa-demo/billing-rules';
 import { expiryLabel, stockAlertSummary, stockAlertsPath, type StockAlerts } from '@/components/kassa-demo/stock-alerts';
 
 type CashierDashboard = {
@@ -183,7 +184,21 @@ export default function CashierHome() {
         </View>
       </View>
 
-      {financialAllowed && (
+      {financialAllowed && profitNeedsPlan(profitError) ? (
+        // Profit is hidden only by the plan: say so, and take the owner straight to the plans.
+        <Pressable accessibilityRole={isOwner ? 'button' : undefined} disabled={!isOwner}
+          accessibilityLabel={isOwner ? 'See subscription plans to unlock gross profit' : undefined}
+          onPress={() => router.push({ pathname: '/cashier/settings', params: { section: 'billing' } })}
+          style={[s.profitCard, s.profitUpgrade]}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.cardLabel}>Estimated gross profit today</Text>
+            <Text style={s.profitAmount}>Premium feature</Text>
+            <Text style={s.profitNote}>{isOwner ? 'Gross profit is part of the paid plans. Tap to see plans and subscribe.' :
+              'Gross profit is part of the paid plans. Ask the business owner to subscribe.'}</Text>
+          </View>
+          {isOwner && <Text style={s.resumeArrow}>›</Text>}
+        </Pressable>
+      ) : financialAllowed && (
         <View style={s.profitCard}>
           <View style={{ flex: 1 }}>
             <Text style={s.cardLabel}>Estimated gross profit today</Text>
@@ -317,6 +332,7 @@ const s = StyleSheet.create({
   profitCard: { backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12, marginTop: 12, paddingHorizontal: 17, paddingVertical: 16 },
   profitAmount: { color: C.green, fontSize: 23, fontWeight: '800', marginTop: 8 },
   profitNote: { color: C.muted, fontSize: 13, marginTop: 5 },
+  profitUpgrade: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   sectionHeading: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     marginTop: 24, marginBottom: 13,

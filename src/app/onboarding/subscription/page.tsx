@@ -151,7 +151,7 @@ export default function OnboardingSubscriptionPage() {
             </article>)}
           </div>
           {!plans.length && <p className={styles.notice}>No plans are available for this billing period.</p>}
-          <p className={styles.small}>Paid periods activate only after server-side payment verification. New paid periods start after any current paid period. All prices are in Nigerian naira.</p>
+          <p className={styles.small}>A plan becomes active once KASSA has confirmed your payment. Renewing adds time after your current period; upgrading to a bigger plan starts at once, with credit for unused time. All prices are in Nigerian naira.</p>
         </>}
         <div className={styles.footer}>
           <button className={styles.textLink} type="button" onClick={() => void refresh()} disabled={loading || busy}><RefreshCw size={15} /> Refresh plans</button>

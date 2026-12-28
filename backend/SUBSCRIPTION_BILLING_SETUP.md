@@ -36,11 +36,11 @@ After successful sandbox and browser validation, configure production Monnify ke
 | Business | 5 | 25 | 10,000 | 27,000 | 96,000 |
 | Enterprise | 10 | 50 | 18,000 | 48,600 | 172,800 |
 
-Terms 30/90/365 days. Existing scheduled renewal semantics unchanged: new periods start after any current paid period, no upgrade proration. Manual renewal only. The four premium features are customer management, reports, gross profit and data export. Legacy paid periods retain historical plan entitlements. No merchant payment integration. Mobile checkout migration/release deferred.
+Terms 30/90/365 days. A renewal or a move to a smaller plan queues after the current paid period. An upgrade to a bigger plan starts at once and the unused value of the old plan is converted into extra days. Manual renewal only. The four premium features are customer management, reports, gross profit and data export. Legacy paid periods retain historical plan entitlements. No merchant payment integration. The mobile app uses the same Monnify checkout: it sends returnTo=app so the payment page returns to /billing/app-return, which hands back to the app, and the app verifies the invoice when it comes back to the foreground.
 
 ## API
 GET /api/v1/billing/status?businessId=UUID
-POST /api/v1/billing/initialize { businessId, planCode }
+POST /api/v1/billing/initialize { businessId, planCode, returnTo?: 'web' | 'app' }
 POST /api/v1/billing/verify { businessId, reference }
 POST /api/v1/payments/monnify/webhook
 

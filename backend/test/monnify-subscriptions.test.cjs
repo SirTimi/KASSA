@@ -253,3 +253,41 @@ test('a superseded invoice that is paid later still buys the subscription', asyn
   assert.equal((await closed.service.verifyReference(reference)).status, 'FAILED');
   assert.equal(closed.calls.writes, 0);
 }));
+
+test('checkout started in the mobile app returns to the hand-back page, not the website settings', async () => sandbox(async () => {
+  const f = fixture({ charge: false });
+  let redirect = null;
+  global.fetch = async (url, opts) => {
+    if (url.endsWith('/auth/login')) return reply({ accessToken: 'token' });
+    const input = JSON.parse(opts.body);
+    redirect = input.redirectUrl;
+    return reply({ paymentReference: input.paymentReference, transactionReference: txRef, checkoutUrl: 'https://sandbox.sdk.monnify.com/checkout/ref' });
+  };
+  await f.service.initialize('owner', 'business', 'starter_monthly', 'app');
+  assert.equal(redirect, 'https://kassa.example.com/billing/app-return');
+}));
+
+test('every tier can be bought monthly, quarterly and annually at the catalogue price', async () => sandbox(async () => {
+  // Naira prices from the approved catalogue: monthly, quarterly (10% off), annual (20% off).
+  const catalogue = {
+    starter: [2000, 5400, 19200], growth: [5000, 13500, 48000],
+    business: [10000, 27000, 96000], enterprise: [18000, 48600, 172800],
+  };
+  const days = { monthly: 30, quarterly: 90, annual: 365 };
+  for (const [tier, prices] of Object.entries(catalogue)) {
+    for (const [index, cycle] of ['monthly', 'quarterly', 'annual'].entries()) {
+      const f = fixture({ charge: false });
+      let sent = null;
+      global.fetch = async (url, opts) => {
+        if (url.endsWith('/auth/login')) return reply({ accessToken: 'token' });
+        sent = JSON.parse(opts.body);
+        return reply({ paymentReference: sent.paymentReference, transactionReference: txRef, checkoutUrl: 'https://sandbox.sdk.monnify.com/checkout/ref' });
+      };
+      await f.service.initialize('owner', 'business', tier + '_' + cycle);
+      assert.equal(sent.amount, prices[index], tier + ' ' + cycle);
+      assert.equal(f.charge().amountKobo, prices[index] * 100, tier + ' ' + cycle);
+      assert.equal(f.charge().durationDays, days[cycle], tier + ' ' + cycle);
+      assert.equal(f.charge().planCode, tier + '_' + cycle);
+    }
+  }
+}));
