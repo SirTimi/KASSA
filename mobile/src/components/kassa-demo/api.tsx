@@ -52,6 +52,7 @@ export type CatalogItem = {
   price: string;
   stock: number;
   lowStockThreshold: number;
+  imageVersion?: string | null;
 };
 
 function urlFor(path: string): string {
@@ -249,6 +250,8 @@ type Session = {
   /** Saves the signed-in person's own name and phone number, and returns the saved details. */
   updateProfile(input: { fullName?: string; phone?: string }): Promise<{ fullName: string; phone: string | null }>;
   uploadReceipt(path: string, file: File): Promise<void>;
+  /** What an image component needs to show a product's photo, or null when it has none. */
+  productPhoto(product: { id: string; imageVersion?: string | null }): { uri: string; headers: Record<string, string>; cacheKey: string } | null;
   downloadReceipt(path: string): Promise<Uint8Array>;
 };
 const SessionContext = createContext<Session | null>(null);
@@ -459,7 +462,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
   const authorizedFileFetch = useCallback(async (
     path: string, makeOptions: (token: string) => RequestInit,
   ) => {
-    if (!accessToken || (refreshToken && currentRefresh.current !== refreshToken)) throw new Error('Sign in before accessing receipts.');
+    if (!accessToken || (refreshToken && currentRefresh.current !== refreshToken)) throw new Error('Sign in again to continue.');
     const send = (token: string) => expoFetch(urlFor(path), makeOptions(token));
     let response = await send(accessToken);
     if (response.status === 401 && refreshToken) {
@@ -469,7 +472,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     if (!response.ok) {
       const detail = await response.json().catch(() => null) as { message?: string | string[] } | null;
       throw new Error(Array.isArray(detail?.message) ? detail.message.join(', ')
-        : detail?.message || 'Receipt request failed (' + response.status + ').');
+        : detail?.message || 'The file request failed (' + response.status + ').');
     }
     return response;
   }, [accessToken, refreshToken, refreshAccess]);
@@ -482,6 +485,19 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
       body,
     }));
   }, [authorizedFileFetch]);
+
+  const businessIdForPhotos = scope?.businessId;
+  const productPhoto = useCallback((product: { id: string; imageVersion?: string | null }) => {
+    if (!accessToken || !businessIdForPhotos || !product.imageVersion) return null;
+    let uri: string;
+    try {
+      uri = urlFor('inventory/products/' + encodeURIComponent(product.id) + '/image?businessId=' +
+        encodeURIComponent(businessIdForPhotos) + '&v=' + encodeURIComponent(product.imageVersion));
+    } catch { return null; }
+    // The photo is private to the business, so the request carries the sign-in.
+    // The cache key leaves the sign-in out, so a renewed sign-in does not re-download every photo.
+    return { uri, headers: { Authorization: 'Bearer ' + accessToken }, cacheKey: product.id + ':' + product.imageVersion };
+  }, [accessToken, businessIdForPhotos]);
 
   const downloadReceipt = useCallback(async (path: string): Promise<Uint8Array> => {
     const response = await authorizedFileFetch(path, token => ({
@@ -497,7 +513,7 @@ export function KassaSessionProvider({ children }: { children: React.ReactNode }
     return saved;
   }, [request]);
 
-  const value = useMemo(() => ({ user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, updateProfile, uploadReceipt, downloadReceipt }), [user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, updateProfile, uploadReceipt, downloadReceipt]);
+  const value = useMemo(() => ({ user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, updateProfile, uploadReceipt, productPhoto, downloadReceipt }), [user, scope, scopes, restoring, restoreError, restoreSession, signIn, selectScope, signOut, request, updateProfile, uploadReceipt, productPhoto, downloadReceipt]);
   return (
     <SessionContext.Provider value={value}>
       {children}

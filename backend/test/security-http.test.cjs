@@ -1306,3 +1306,74 @@ test('bulk product upload saves good rows, reports bad ones by row, and never ch
   await post('/inventory/products/bulk', owner, { ...scopeA(), rows: Array.from({ length: 101 }, () => rows[0]) }, 400);
   await post('/inventory/products/bulk', owner, { ...scopeA(), rows: [] }, 400);
 });
+
+test('product photos: upload, replace, serve to members only, and remove', async () => {
+  const owner = await ownerAToken();
+  const { useProductImageStore } = require('../src/inventory/product-images');
+  const files = new Map();
+  useProductImageStore({
+    save: async (name, bytes) => { files.set(name, bytes); },
+    read: async name => { if (!files.has(name)) throw new Error('missing'); return files.get(name); },
+    remove: async name => { files.delete(name); },
+  });
+  try {
+    const category = await post('/inventory/categories', owner, { businessId: businessA.id, name: 'Photo category' });
+    const product = await post('/inventory/products', owner, { ...scopeA(), categoryId: category.id, name: 'Photo product', sku: 'PHOTO-1', sellingPrice: '100.00', currentStock: 3, lowStockThreshold: 1 });
+    const path = '/inventory/products/' + product.id + '/image';
+    const upload = async (token, bytes, expected = 201, scope = scopeA()) => {
+      const form = new FormData();
+      form.append('file', new Blob([bytes], { type: 'image/png' }), 'photo.png');
+      const res = await fetch(origin + '/api/v1' + path + qs(scope), { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+      assert.equal(res.status, expected);
+      return res.json().catch(() => null);
+    };
+    const fetchImage = token => fetch(origin + '/api/v1' + path + '?businessId=' + businessA.id, { headers: { Authorization: 'Bearer ' + token } });
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64, 1)]);
+    const jpeg = Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer.alloc(64, 2)]);
+    const listed = async () => (await get('/inventory/products' + qs(scopeA()), owner)).find(item => item.id === product.id);
+
+    assert.equal((await listed()).imageVersion, null);
+    assert.equal((await fetchImage(owner)).status, 404);
+
+    const first = await upload(owner, png);
+    assert.ok(first.imageVersion);
+    assert.equal((await listed()).imageVersion, first.imageVersion);
+    assert.equal(files.size, 1);
+    const served = await fetchImage(owner);
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get('content-type'), 'image/png');
+    assert.equal(served.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(served.headers.get('cache-control'), /private/);
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), png);
+    // The sales catalogue tells the selling screens there is a photo.
+    const catalogue = await get('/sales/catalog' + qs(scopeA()), owner);
+    assert.equal(catalogue.find(item => item.id === product.id).imageVersion, first.imageVersion);
+
+    // A cashier can see it but not change it; another business can do neither.
+    const cashier = await memberOfA('photo-cashier', ['Manage sales']);
+    assert.equal((await fetchImage(cashier.token)).status, 200);
+    await upload(cashier.token, png, 403);
+    assert.equal((await fetchImage(b.accessToken)).status, 403);
+    await upload(b.accessToken, png, 403);
+    assert.equal((await fetch(origin + '/api/v1' + path + '?businessId=' + businessA.id)).status, 401);
+
+    // Replacing stores the new file and drops the old one; the type comes from the bytes, not the name.
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const second = await upload(owner, jpeg);
+    assert.notEqual(second.imageVersion, first.imageVersion);
+    assert.equal(files.size, 1);
+    assert.equal((await fetchImage(owner)).headers.get('content-type'), 'image/jpeg');
+
+    // Not an image, empty, or over 1 MB: refused, and the current photo stays.
+    await upload(owner, Buffer.from('<script>alert(1)</script>'), 400);
+    await upload(owner, Buffer.alloc(0), 400);
+    await upload(owner, Buffer.concat([png, Buffer.alloc(1024 * 1024)]), 413);
+    assert.equal((await listed()).imageVersion, second.imageVersion);
+
+    await del(path + qs(scopeA()), cashier.token, undefined, 403);
+    await del(path + qs(scopeA()), owner);
+    assert.equal((await listed()).imageVersion, null);
+    assert.equal(files.size, 0);
+    assert.equal((await fetchImage(owner)).status, 404);
+  } finally { useProductImageStore(null); }
+});

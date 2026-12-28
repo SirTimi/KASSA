@@ -8,6 +8,8 @@ export type Product = {
   sku?: string | null;
   barcode?: string | null;
   lowStockThreshold?: number;
+  /** Changes whenever the product photo does; absent or null when there is none. */
+  imageVersion?: string | null;
 };
 
 // Figma-inspired sample items. This is NOT inventory from the KASSA backend.

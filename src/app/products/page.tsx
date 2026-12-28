@@ -17,6 +17,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import ProductManagement from "./product-management";
 import { kassaSend } from "@/lib/kassa-client";
+import { productImageUrl } from "@/lib/product-image";
 import { expiryLabel, formatNaira, getInventoryContext, getInventoryProducts, getInventoryCategories, assignProductBarcode, type InventoryProduct, type InventoryContext } from "@/lib/inventory-client"; 
   
 type Product = InventoryProduct & { rawPrice: string }; 
@@ -660,6 +661,11 @@ function ProductsPageContent() {
                       className="border-b border-gray-50 last:border-0" 
                     > 
                       <td className="px-6 py-4 whitespace-nowrap"> 
+                        {productImageUrl(context?.businessId, p) && (
+                          // eslint-disable-next-line @next/next/no-img-element -- served by our own signed-in route, not a static asset
+                          <img src={productImageUrl(context?.businessId, p)} alt="" loading="lazy"
+                            className="float-left mr-3 h-10 w-10 rounded-md border border-gray-200 object-cover"/>
+                        )}
                         <p className="font-medium text-gray-900"> 
                           {p.name} 
                         </p> 

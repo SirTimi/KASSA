@@ -132,7 +132,7 @@ export class SalesService {
       where: { businessId: query.businessId, archivedAt: null },
       select: {
         id: true, name: true, sku: true, barcode: true, categoryId: true,
-        sellingPrice: true, lowStockThreshold: true,
+        sellingPrice: true, lowStockThreshold: true, imageObject: true, imageUpdatedAt: true,
         category: { select: { name: true } },
         stock: {
           where: { branchId: query.branchId },
@@ -154,6 +154,7 @@ export class SalesService {
         costPrice: null,
         stock: quantity,
         lowStockThreshold: product.lowStockThreshold,
+        imageVersion: product.imageObject && product.imageUpdatedAt ? String(product.imageUpdatedAt.valueOf()) : null,
         status: quantity === 0 ? 'Out of stock'
           : quantity <= product.lowStockThreshold ? 'Low stock' : 'In stock',
       };

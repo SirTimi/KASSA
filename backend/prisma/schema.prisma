@@ -291,6 +291,9 @@ model Product {
   costPrice         Decimal?        @db.Decimal(14, 2)
   lowStockThreshold Int             @default(5)
   expiryDate        DateTime?       @db.Date
+  // Optional photo in private storage; imageUpdatedAt changes whenever the photo does.
+  imageObject       String?
+  imageUpdatedAt    DateTime?
   archivedAt        DateTime?
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
