@@ -46,6 +46,7 @@
 .submit:hover { background: var(--green); }
 .submit:disabled { opacity: .65; cursor: not-allowed; }
 .signIn { text-align: center; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.referral { border-left: 3px solid #0d705b; padding: 10px 12px; margin: 0; color: #0b5c4b; background: #f1faf7; font-size: 14px; }
 .error { border-left: 3px solid #a32d2d; padding: 10px 12px; margin: 0; color: #942828; background: #fff6f5; font-size: 14px; }
 .footer { color: var(--muted); font-size: 12px; text-align: center; padding-top: 6px; }
 .photoSide { position: relative; isolation: isolate; min-width: 0; overflow: hidden; background: var(--dark); }

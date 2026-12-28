@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, Check, CreditCard, Info, Landmark, MapPin, Plus, Store, Users, X } from "lucide-react";
 import styles from "./onboarding.module.css";
 import { KassaRequestError, kassaPost } from "@/lib/kassa-client";
+import { clearReferral, storedReferral } from "@/lib/referral";
 import { needsEmailVerification } from "@/lib/email-verification";
 
 type StaffMember = { fullName: string; role: string; phone: string };
@@ -190,6 +191,7 @@ export default function OnboardingPage() {
         // The same key is sent on every retry, so a slow first attempt that
         // did succeed is returned instead of creating a second business.
         clientRequestId: onboardingRequestId(),
+        referralCode: storedReferral() ?? undefined,
         businessName: businessName.trim(),
         businessType: businessType || undefined,
         registeredName: registeredName.trim() || undefined,
@@ -210,6 +212,7 @@ export default function OnboardingPage() {
       });
       try { sessionStorage.removeItem("kassa_onboarding_prefill"); } catch { /* Setup has already been saved. */ }
       try { sessionStorage.removeItem(ONBOARDING_REQUEST_KEY); } catch { /* A new setup will make a new key. */ }
+      clearReferral(); // Used once: a later business on this device is not attributed by accident.
       // The business now exists. Billing can use its real ID; do not repeat
       // onboarding just because checkout is unavailable or interrupted.
       try {
