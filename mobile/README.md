@@ -2,7 +2,7 @@
 
 The Expo (React Native) app for cashiers and owners. It talks to the KASSA API and keeps an offline queue of cash sales on the phone.
 
-- Android package and iOS bundle ID: `com.kassa.app`
+- Android package and iOS bundle ID: `com.kassa.pos`
 - Expo account: `e15technologies` (project ID is in `app.json`)
 - Link scheme: `kassa`
 
@@ -37,7 +37,7 @@ npx eas-cli build --profile production --platform android   # .aab for Google Pl
 npx eas-cli build --profile production --platform ios       # needs an Apple Developer account
 ```
 
-The first Android build creates the signing key for `com.kassa.app` and stores it in the Expo account. Every later Play Store update must be signed with that same key.
+The first Android build creates the signing key for `com.kassa.pos` and stores it in the Expo account. Every later Play Store update must be signed with that same key.
 
 Version numbers for store builds are kept by EAS and go up by one on each production build.
 
