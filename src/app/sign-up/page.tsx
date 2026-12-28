@@ -7,6 +7,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChartColumn, Eye, EyeOff, Lock, Mail, Package, Phone, User, Users } from "lucide-react";
 import { KassaRequestError, kassaPost } from "@/lib/kassa-client";
+import { useBrowserSearch } from "@/lib/browser-state";
+import { cleanReferral, rememberReferral } from "@/lib/referral";
 import styles from "./signup.module.css";
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
@@ -35,6 +37,10 @@ export default function SignUpPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const inFlight = useRef(false);
+  // A referral link is /sign-up?ref=CODE. The code is kept on this device and
+  // sent when the new business is set up.
+  const referral = cleanReferral(new URLSearchParams(useBrowserSearch()).get("ref"));
+  useEffect(() => { if (referral) rememberReferral(referral); }, [referral]);
   // Set when the server is waiting for the emailed code before it signs anyone in.
   const [pending, setPending] = useState<{ fullName: string; email: string; phone?: string; password: string } | null>(null);
   const [code, setCode] = useState("");
@@ -182,6 +188,7 @@ export default function SignUpPage() {
             </form>
           )}
           <form className={styles.form} onSubmit={handleSubmit} aria-busy={submitting} style={pending ? { display: "none" } : undefined}>
+            {referral && <p id="referral-notice" className={styles.referral} role="status">You were invited by a KASSA business. Referral code {referral} will be added when you set up your business.</p>}
             <Field label="Full name" id="fullName" name="fullName" placeholder="e.g. Ada Okafor" autoComplete="name" maxLength={120} required icon={<User size={18} strokeWidth={1.7} />} />
             <div className={styles.contactRow}>
               <Field label="Email address" id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} required icon={<Mail size={18} strokeWidth={1.7} />} />

@@ -50,6 +50,10 @@ export class OnboardingDto {
   @IsOptional() @IsUUID('4')
   clientRequestId?: string;
 
+  @ApiPropertyOptional({ example: 'K7M2XQ4P', description: 'Referral code of the business that invited this one. An unknown code is ignored; it never blocks setup.' })
+  @IsOptional() @IsString() @MaxLength(32)
+  referralCode?: string;
+
   @ApiProperty({ example: 'Adebola Pharmacy' })
   @IsString()
   @IsNotEmpty()

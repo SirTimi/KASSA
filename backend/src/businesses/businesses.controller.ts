@@ -67,6 +67,12 @@ export class BusinessesController {
     return this.businesses.deleteMerchantAccount(req.userId, businessId, accountId);
   }
 
+  @Get(':businessId/referrals')
+  @ApiOperation({ summary: 'Owner only: this business\'s referral code and the businesses that signed up with it' })
+  referrals(@Req() req: AuthenticatedRequest, @Param('businessId', ParseUUIDPipe) businessId: string) {
+    return this.businesses.referrals(req.userId, businessId);
+  }
+
   @Get(':businessId/settings')
   @ApiOperation({ summary: 'Get authenticated owner business and branch settings' })
   settings(@Req() req: AuthenticatedRequest,

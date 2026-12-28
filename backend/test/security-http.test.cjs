@@ -1441,3 +1441,70 @@ test('low-stock push notifications go to the owner\'s registered phones only', a
     assert.equal(pushes.length, 1);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('referrals: an owner gets a code, sign-ups with it are attributed, and only confirmed payments count as subscribed', async () => {
+  const owner = await ownerAToken();
+  const { hash } = require('bcryptjs');
+  const newOwner = async name => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4) } });
+    return tokenFor(user.id);
+  };
+
+  // The code is created on first view and stays the same afterwards.
+  const first = await get('/businesses/' + businessA.id + '/referrals', owner);
+  assert.match(first.code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+  assert.deepEqual({ signedUp: first.signedUp, subscribed: first.subscribed, referrals: first.referrals }, { signedUp: 0, subscribed: 0, referrals: [] });
+  assert.equal((await get('/businesses/' + businessA.id + '/referrals', owner)).code, first.code);
+
+  // Owner only, own business only, signed in only.
+  const cashier = await memberOfA('referral-cashier', ['Manage sales']);
+  await get('/businesses/' + businessA.id + '/referrals', cashier.token, 403);
+  await get('/businesses/' + businessA.id + '/referrals', b.accessToken, 403);
+  await get('/businesses/' + businessA.id + '/referrals', null, 401);
+
+  // A new business that signs up with the code (typed in lower case, with spaces) is attributed.
+  const referredToken = await newOwner('referred-owner');
+  const referred = await post('/businesses/onboarding', referredToken,
+    { businessName: 'Referred Shop ' + suffix, branches: [{ name: 'Main' }], referralCode: '  ' + first.code.toLowerCase() + ' ' });
+  assert.equal((await prisma.business.findUnique({ where: { id: referred.id } })).referredByBusinessId, businessA.id);
+
+  // A wrong code never blocks setup and attributes nothing.
+  const strangerToken = await newOwner('unreferred-owner');
+  const stranger = await post('/businesses/onboarding', strangerToken,
+    { businessName: 'Unreferred Shop ' + suffix, branches: [{ name: 'Main' }], referralCode: 'NOTACODE' });
+  assert.equal((await prisma.business.findUnique({ where: { id: stranger.id } })).referredByBusinessId, null);
+  const junk = await post('/businesses/onboarding', await newOwner('junk-code-owner'),
+    { businessName: 'Junk Code Shop ' + suffix, branches: [{ name: 'Main' }], referralCode: "x' OR 1=1 --" });
+  assert.equal((await prisma.business.findUnique({ where: { id: junk.id } })).referredByBusinessId, null);
+
+  // People cannot refer a second business of their own.
+  const own = await post('/businesses/onboarding', owner,
+    { businessName: 'Own Second Shop ' + suffix, branches: [{ name: 'Main' }], referralCode: first.code });
+  assert.equal((await prisma.business.findUnique({ where: { id: own.id } })).referredByBusinessId, null);
+
+  let view = await get('/businesses/' + businessA.id + '/referrals', owner);
+  assert.equal(view.signedUp, 1);
+  assert.equal(view.subscribed, 0);
+  assert.deepEqual(Object.keys(view.referrals[0]).sort(), ['businessName', 'firstPaidAt', 'joinedAt', 'subscribed']); // no ids, emails or amounts
+  assert.equal(view.referrals[0].businessName, 'Referred Shop ' + suffix);
+  assert.equal(view.referrals[0].subscribed, false);
+
+  // An unpaid invoice does not count; a confirmed payment does.
+  const charge = status => prisma.subscriptionCharge.create({ data: {
+    businessId: referred.id, planCode: 'starter_quarterly', planName: 'Starter · Quarterly', durationDays: 90, amountKobo: 540000,
+    reference: 'KSB-' + randomUUID(), status, gatewayDomain: 'test', gatewayProvider: 'MONNIFY',
+    ...(status === 'SUCCEEDED' ? { confirmedAt: new Date(), periodStart: new Date(), periodEnd: new Date(Date.now() + 90 * 86400000) } : {}),
+  } });
+  await charge('PENDING');
+  assert.equal((await get('/businesses/' + businessA.id + '/referrals', owner)).subscribed, 0);
+  await charge('SUCCEEDED');
+  view = await get('/businesses/' + businessA.id + '/referrals', owner);
+  assert.equal(view.subscribed, 1);
+  assert.equal(view.referrals[0].subscribed, true);
+  assert.ok(view.referrals[0].firstPaidAt);
+
+  // The referred business sees only its own (empty) referral list, with its own code.
+  const theirs = await get('/businesses/' + referred.id + '/referrals', referredToken);
+  assert.notEqual(theirs.code, first.code);
+  assert.equal(theirs.signedUp, 0);
+});

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useBrowserSearch, useStoredString } from "@/lib/browser-state";
 import { CheckCircle2, Loader2, Menu, ShieldAlert } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
+import ReferralPanel from "@/components/ReferralPanel";
 import { getInventoryContext } from "@/lib/inventory-client";
 import { loadBilling, beginSubscription, verifySubscription, type BillingStatus, type BillingCycle } from "@/lib/kassa-billing";
 import {
@@ -33,6 +34,7 @@ const billingMoney = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-N
 const navigation = [
   "Business profile",
   "Subscription & Billing",
+  "Refer a business",
   "Merchant Payment Details",
   "Notifications",
   "Data Export",
@@ -645,6 +647,8 @@ export default function SettingsPage() {
                 </section>
               </div>
             )}
+
+            {isOwner && section === "Refer a business" && context && <ReferralPanel businessId={context.businessId}/>}
 
             {isOwner && section === "Merchant Payment Details" && (
               <section className={cardClass}>

@@ -2,7 +2,8 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
 import { DEFAULT_STAFF_ROLES } from '../staff-branches/default-staff-roles';
-import { featureGatesEnabled, SUBSCRIPTION_ENTITLEMENTS } from '../subscription/subscription-access';
+import { PAID_PLAN_CODES, entitlementDomain, featureGatesEnabled, SUBSCRIPTION_ENTITLEMENTS } from '../subscription/subscription-access';
+import { cleanReferralCode, newReferralCode } from './referrals';
 import { OnboardingDto } from './dto/onboarding.dto';
 import { UpdateBusinessSettingsDto } from './dto/update-business-settings.dto';
 import { CreateMerchantBankAccountDto, UpdateMerchantBankAccountDto } from './dto/merchant-bank-account.dto';
@@ -180,6 +181,64 @@ export class BusinessesService {
     });
   }
 
+  /**
+   * The business behind a referral code, or null. A wrong or mistyped code is
+   * ignored rather than refused: it must never stop someone setting up.
+   * People cannot refer a business of their own.
+   */
+  private async referrerFor(userId: string, raw: unknown): Promise<string | null> {
+    const code = cleanReferralCode(raw);
+    if (!code) return null;
+    const referrer = await this.prisma.business.findUnique({
+      where: { referralCode: code },
+      select: { id: true, memberships: { where: { userId }, select: { id: true }, take: 1 } },
+    });
+    if (!referrer || referrer.memberships.length) return null;
+    return referrer.id;
+  }
+
+  /** The owner's referral code and the businesses that signed up with it. */
+  async referrals(userId: string, businessId: string) {
+    await this.requireOwner(userId, businessId);
+    let code = (await this.prisma.business.findUnique({ where: { id: businessId }, select: { referralCode: true } }))?.referralCode ?? null;
+    // The code is made the first time the owner opens this page.
+    for (let attempt = 0; !code && attempt < 5; attempt++) {
+      const candidate = newReferralCode();
+      try {
+        const claimed = await this.prisma.business.updateMany({
+          where: { id: businessId, referralCode: null }, data: { referralCode: candidate },
+        });
+        code = claimed.count ? candidate
+          : (await this.prisma.business.findUnique({ where: { id: businessId }, select: { referralCode: true } }))?.referralCode ?? null;
+      } catch (cause) {
+        if ((cause as { code?: string })?.code !== 'P2002') throw cause; // another business has this code: try a new one
+      }
+    }
+    if (!code) throw new ConflictException('Your referral code could not be created. Try again.');
+
+    // "Subscribed" means a confirmed, real payment for a paid plan.
+    const paid = { status: 'SUCCEEDED' as const, gatewayDomain: entitlementDomain(), planCode: { in: PAID_PLAN_CODES } };
+    const [signedUp, subscribed, recent] = await Promise.all([
+      this.prisma.business.count({ where: { referredByBusinessId: businessId } }),
+      this.prisma.business.count({ where: { referredByBusinessId: businessId, subscriptionCharges: { some: paid } } }),
+      this.prisma.business.findMany({
+        where: { referredByBusinessId: businessId },
+        orderBy: [{ referredAt: 'desc' }, { createdAt: 'desc' }], take: 100,
+        select: { name: true, referredAt: true, createdAt: true,
+          subscriptionCharges: { where: paid, orderBy: { confirmedAt: 'asc' }, take: 1, select: { confirmedAt: true } } },
+      }),
+    ]);
+    return {
+      code, signedUp, subscribed,
+      referrals: recent.map(item => ({
+        businessName: item.name,
+        joinedAt: (item.referredAt ?? item.createdAt).toISOString(),
+        subscribed: item.subscriptionCharges.length > 0,
+        firstPaidAt: item.subscriptionCharges[0]?.confirmedAt?.toISOString() ?? null,
+      })),
+    };
+  }
+
   async onboard(userId: string, dto: OnboardingDto) {
     // New businesses start on the no-subscription tier; they can add branches
     // after upgrading. Existing business branches are never removed.
@@ -201,12 +260,15 @@ export class BusinessesService {
     // the first attempt created rather than making a duplicate.
     const repeated = dto.clientRequestId ? await this.onboardedBefore(userId, dto.clientRequestId) : null;
     if (repeated) return repeated;
+    const referredBy = await this.referrerFor(userId, dto.referralCode);
 
     try {
      return await this.prisma.$transaction(async (tx) => {
       const business = await tx.business.create({
         data: {
           onboardingRequestId: dto.clientRequestId ?? null,
+          referredByBusinessId: referredBy,
+          referredAt: referredBy ? new Date() : null,
           name: dto.businessName.trim(),
           type: dto.businessType?.trim() || null,
           legalName: dto.registeredName?.trim() || null,

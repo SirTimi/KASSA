@@ -116,6 +116,12 @@ model Business {
   lowStockEmails  Boolean @default(true)
   // Set from the client's key so a retried onboarding returns the same business.
   onboardingRequestId String? @unique @db.Uuid
+  // Referral scheme: the code this business shares, and who referred it.
+  referralCode String? @unique
+  referredByBusinessId String? @db.Uuid
+  referredAt  DateTime?
+  referredBy  Business?  @relation("BusinessReferrals", fields: [referredByBusinessId], references: [id], onDelete: SetNull)
+  referrals   Business[] @relation("BusinessReferrals")
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
   memberships BusinessMembership[]
@@ -132,6 +138,8 @@ model Business {
   staffInvitations StaffInvitation[]
   subscriptionCharges SubscriptionCharge[]
   pushDevices PushDevice[]
+
+  @@index([referredByBusinessId])
 }
 
 // Merchant receiving accounts: customer funds never pass through KASSA.
