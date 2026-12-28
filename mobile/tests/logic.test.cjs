@@ -172,3 +172,25 @@ test('continuous scanning: a barcode left in view counts once, a deliberate re-s
   assert.equal(findScanned(catalog, 'nothing').length, 0);
   assert.equal(findScanned(catalog, '').length, 0);
 });
+
+test('expiry dates: real dates only, with a plain-language label', () => {
+  const { isCalendarDate, expiryLabel, stockAlertSummary, stockAlertsPath } = load(base + 'stock-alerts.ts');
+  assert.equal(isCalendarDate('2027-06-30'), true);
+  assert.equal(isCalendarDate('2027-02-31'), false);
+  assert.equal(isCalendarDate('30/06/2027'), false);
+  assert.equal(isCalendarDate(''), false);
+  const now = Date.UTC(2026, 11, 28, 10);
+  assert.equal(expiryLabel('2026-12-28', now), 'Expires today');
+  assert.equal(expiryLabel('2026-12-29', now), 'Expires in 1 day');
+  assert.equal(expiryLabel('2027-01-10', now), 'Expires in 13 days');
+  assert.equal(expiryLabel('2026-12-27', now), 'Expired yesterday');
+  assert.equal(expiryLabel('2026-12-20', now), 'Expired 8 days ago');
+  assert.equal(expiryLabel('2027-06-30', now), 'Expires 30 Jun 2027');
+  assert.equal(expiryLabel(null, now), '');
+  assert.equal(expiryLabel('not a date', now), '');
+  assert.equal(stockAlertSummary(null), '');
+  assert.equal(stockAlertSummary({ lowStockCount: 0, expiringCount: 0 }), '');
+  assert.equal(stockAlertSummary({ lowStockCount: 1, expiringCount: 0 }), '1 product low on stock');
+  assert.equal(stockAlertSummary({ lowStockCount: 3, expiringCount: 2 }), '3 products low on stock · 2 expired or expiring soon');
+  assert.equal(stockAlertsPath({ businessId: 'b 1', branchId: 'x/2' }), 'inventory/alerts?businessId=b%201&branchId=x%2F2');
+});

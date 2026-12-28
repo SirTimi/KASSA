@@ -27,7 +27,7 @@ export class BusinessesService {
       where: { id: businessId },
       select: {
         id: true, name: true, type: true, payoutSchedule: true,
-        settlementBankName: true, settlementAccountLast4: true, maxDiscountPercent: true,
+        settlementBankName: true, settlementAccountLast4: true, maxDiscountPercent: true, lowStockEmails: true,
       },
     });
     if (!business) throw new NotFoundException('Business not found');
@@ -49,6 +49,7 @@ export class BusinessesService {
       // Bank details are preferences only; no payout verification is integrated.
       payoutVerified: false,
       maxDiscountPercent: business.maxDiscountPercent,
+      lowStockEmails: business.lowStockEmails,
       branchId: branch?.id ?? null,
       branchName: branch?.name ?? '',
       branchAddress: branch?.address ?? '',
@@ -60,9 +61,10 @@ export class BusinessesService {
     await requireBusinessPermission(this.prisma, userId, businessId, 'Manage business settings');
     const includesBusiness = dto.businessName !== undefined ||
       dto.businessType !== undefined || dto.payoutSchedule !== undefined ||
-      dto.maxDiscountPercent !== undefined;
+      dto.maxDiscountPercent !== undefined || dto.lowStockEmails !== undefined;
     // The discount limit is a control on staff, so only the owner may change it.
-    if (dto.maxDiscountPercent !== undefined) await this.requireOwner(userId, businessId);
+    // Low-stock emails go to the owner, so the owner decides whether to get them.
+    if (dto.maxDiscountPercent !== undefined || dto.lowStockEmails !== undefined) await this.requireOwner(userId, businessId);
     const includesBranch = dto.branchAddress !== undefined || dto.branchPhone !== undefined;
     if (!includesBusiness && !includesBranch) {
       throw new BadRequestException('No supported settings were provided');
@@ -88,6 +90,7 @@ export class BusinessesService {
             ...(dto.businessName !== undefined ? { name: dto.businessName.trim() } : {}),
             ...(dto.businessType !== undefined ? { type: dto.businessType.trim() || null } : {}),
             ...(dto.maxDiscountPercent !== undefined ? { maxDiscountPercent: dto.maxDiscountPercent } : {}),
+            ...(dto.lowStockEmails !== undefined ? { lowStockEmails: dto.lowStockEmails } : {}),
           },
         });
       }

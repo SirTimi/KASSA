@@ -21,6 +21,7 @@ const sections: Section[] = [
 type BusinessSettings = {
   businessId: string; businessName: string; businessType: string;
   branchId: string | null; branchName: string; branchAddress: string; branchPhone: string;
+  lowStockEmails?: boolean;
 };
 type Bank = { id: string; bankName: string; accountNumber: string; accountName: string; isDefault: boolean };
 type BillingCycle = 'monthly' | 'quarterly' | 'annual';
@@ -333,6 +334,18 @@ function SettingsContent() {
   function changeSection(next: Section) {
     setSection(next); setMenuOpen(false); setError(''); setSuccess('');
   }
+
+  const setLowStockEmails = async (enabled: boolean) => {
+    if (!businessId || !isOwner || busy) return;
+    setBusy(true); setError(''); setSuccess('');
+    try {
+      const saved = await request<BusinessSettings>('businesses/' + encodeURIComponent(businessId) + '/settings',
+        { lowStockEmails: enabled }, 'PATCH');
+      setProfile(current => current ? { ...current, lowStockEmails: saved.lowStockEmails } : current);
+      setSuccess(enabled ? 'Low-stock emails are on.' : 'Low-stock emails are off.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save the low-stock email setting.'); }
+    finally { setBusy(false); }
+  };
 
   const saveProfile = async () => {
     if (!businessId || !branchId || busy) return;
@@ -649,6 +662,12 @@ function SettingsContent() {
 
     {section === 'Notifications' && <KCard>
       <Text style={s.cardTitle}>Notifications</Text>
+      {isOwner && profile && <>
+        <Text style={s.groupTitle}>Low-stock alerts</Text>
+        <ToggleRow label="Email me when a product runs low"
+          description="One email to the business owner each time a sale takes a product down to its low-stock level. Low products always show on the home screen and under the bell."
+          value={profile.lowStockEmails !== false} onValueChange={value => { void setLowStockEmails(value); }}/>
+      </>}
       <Text style={s.cardNote}>Choose which alerts you would like to receive.</Text>
       <InlineNotice text="Preferences are saved on this device."/>
       <Text style={s.groupTitle}>Transaction alerts</Text>

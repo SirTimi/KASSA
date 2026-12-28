@@ -17,7 +17,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import ProductManagement from "./product-management";
 import { kassaSend } from "@/lib/kassa-client";
-import { formatNaira, getInventoryContext, getInventoryProducts, getInventoryCategories, assignProductBarcode, type InventoryProduct, type InventoryContext } from "@/lib/inventory-client"; 
+import { expiryLabel, formatNaira, getInventoryContext, getInventoryProducts, getInventoryCategories, assignProductBarcode, type InventoryProduct, type InventoryContext } from "@/lib/inventory-client"; 
   
 type Product = InventoryProduct & { rawPrice: string }; 
   
@@ -662,6 +662,11 @@ function ProductsPageContent() {
                         <p className="text-gray-500 text-xs"> 
                           SKU: {p.sku}{p.barcode ? " · Barcode: " + p.barcode : ""}
                         </p> 
+                        {p.expiryDate && (
+                          <p className={"text-xs " + (/^Expire(d|s (today|in))/.test(expiryLabel(p.expiryDate)) ? "font-medium text-amber-700" : "text-gray-500")}>
+                            {expiryLabel(p.expiryDate)}
+                          </p>
+                        )}
                       </td> 
  
                       <td className="px-6 py-4 text-gray-700 whitespace-nowrap"> 

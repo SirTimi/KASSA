@@ -81,6 +81,7 @@ export default function ProductManagement({ product, context, categories, onClos
     categoryId: product.categoryId ?? "", brand: product.brand ?? "", unit: product.unit ?? "",
     description: product.description ?? "", sellingPrice: product.price,
     costPrice: product.costPrice ?? "", lowStockThreshold: String(product.lowStockThreshold),
+    expiryDate: product.expiryDate ?? "",
   });
   const [quantity, setQuantity] = useState(String(product.stock));
   const [reason, setReason] = useState("");
@@ -129,6 +130,9 @@ export default function ProductManagement({ product, context, categories, onClos
           {fields.map(([key, label, maxLength]) => <label key={key} className="block text-sm font-medium text-gray-700">{label}
             <input disabled={busy} className={fieldClass} maxLength={maxLength} value={form[key]} onChange={e => setForm(v => ({ ...v, [key]: e.target.value }))}/>
           </label>)}
+          <label className="block text-sm font-medium text-gray-700">Expiry date (optional)
+            <input type="date" disabled={busy} className={fieldClass} value={form.expiryDate} onChange={e => setForm(v => ({ ...v, expiryDate: e.target.value }))}/>
+          </label>
           <label className="block text-sm font-medium text-gray-700">Category
             <select disabled={busy} value={form.categoryId} className={fieldClass} onChange={e => setForm(v => ({ ...v, categoryId: e.target.value }))}>
               <option value="">Select active category</option>

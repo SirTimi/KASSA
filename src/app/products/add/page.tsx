@@ -29,6 +29,7 @@ export default function AddProductPage() {
     costPrice: "",
     currentStock: "",
     lowStockThreshold: "",
+    expiryDate: "",
   });
 
   const [saving, setSaving] = useState(false);
@@ -98,6 +99,7 @@ export default function AddProductPage() {
         description: form.description.trim() || undefined,
         sellingPrice: form.sellingPrice.trim(), costPrice: form.costPrice.trim() || undefined,
         currentStock, lowStockThreshold,
+        expiryDate: form.expiryDate || undefined,
       });
       setSaved(true);
     } catch (cause) {
@@ -398,6 +400,20 @@ export default function AddProductPage() {
                       className="w-full px-4 py-2.5 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
                     />
                   </div>
+
+                  <div>
+                    <label htmlFor="product-expiry" className="block text-sm font-medium text-gray-700 mb-1.5">
+                      Expiry date <span className="font-normal text-gray-400">(optional)</span>
+                    </label>
+                    <input
+                      id="product-expiry"
+                      type="date"
+                      value={form.expiryDate}
+                      onChange={(e) => handleChange("expiryDate", e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                    />
+                    <p className="mt-1 text-xs text-gray-500">For medicines, food and anything else that expires.</p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -489,7 +505,7 @@ export default function AddProductPage() {
                   type="button"
                   onClick={() => {
                     setSaved(false);
-                    setForm({ name: "", sku: "", barcode: "", category: "", brand: "", unit: "", description: "", sellingPrice: "", costPrice: "", currentStock: "", lowStockThreshold: "" });
+                    setForm({ name: "", sku: "", barcode: "", category: "", brand: "", unit: "", description: "", sellingPrice: "", costPrice: "", currentStock: "", lowStockThreshold: "", expiryDate: "" });
                   }}
                 >
                   <X

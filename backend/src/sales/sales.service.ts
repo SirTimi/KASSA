@@ -1,3 +1,4 @@
+import { checkLowStock } from '../inventory/low-stock-alerts';
 import { SaleDisputeDto, DISPUTE_REASONS } from './dto/sale-dispute.dto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -708,6 +709,7 @@ export class SalesService {
         },
       });
     });
+    await this.afterStockChange(id);
     const updated = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
     return this.serialize(updated!);
   }
@@ -762,6 +764,7 @@ export class SalesService {
       });
     });
 
+    await this.afterStockChange(id);
     return this.getOne(userId, id);
   }
 
@@ -840,6 +843,7 @@ export class SalesService {
         },
       });
     });
+    await this.afterStockChange(id);
     return this.getOne(userId, id);
   }
 
@@ -1043,6 +1047,7 @@ export class SalesService {
           }
           return sale;
         }, { isolationLevel: 'Serializable', timeout: 15000, maxWait: 5000 });
+        await this.afterStockChange(saved.id);
         return await this.withReview(saved);
       } catch (error: unknown) {
         const code = (error as { code?: string })?.code;
@@ -1176,8 +1181,27 @@ export class SalesService {
       }
       throw error;
     }
+    await this.afterStockChange(id);
     const updated = await this.prisma.sale.findUnique({ where: { id }, include: this.include });
     return this.withReview(updated!);
+  }
+
+  /**
+   * After a sale has taken stock (or a refund returned it): tell the owner about
+   * any product that has just reached its low-stock level. Never fails the sale.
+   */
+  private async afterStockChange(saleId: string): Promise<void> {
+    try {
+      const sale = await this.prisma.sale.findUnique({
+        where: { id: saleId },
+        select: { businessId: true, branchId: true, items: { select: { productId: true } } },
+      });
+      if (sale) {
+        await checkLowStock(this.prisma, {
+          businessId: sale.businessId, branchId: sale.branchId, productIds: sale.items.map(item => item.productId),
+        });
+      }
+    } catch { /* Alerts are best-effort. */ }
   }
 
   private getOfflineExisting(reference: string) {

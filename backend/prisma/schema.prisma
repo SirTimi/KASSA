@@ -112,6 +112,7 @@ model Business {
   settlementAccountLast4 String?
   // Highest discount (percent of subtotal) staff may give; the owner is not limited.
   maxDiscountPercent Int @default(10)
+  lowStockEmails  Boolean @default(true)
   // Set from the client's key so a retried onboarding returns the same business.
   onboardingRequestId String? @unique @db.Uuid
   createdAt   DateTime             @default(now())
@@ -289,6 +290,7 @@ model Product {
   sellingPrice      Decimal         @db.Decimal(14, 2)
   costPrice         Decimal?        @db.Decimal(14, 2)
   lowStockThreshold Int             @default(5)
+  expiryDate        DateTime?       @db.Date
   archivedAt        DateTime?
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
@@ -309,6 +311,8 @@ model StockBalance {
   productId String   @db.Uuid
   branchId  String   @db.Uuid
   quantity  Int      @default(0)
+  // When the owner was last alerted that this product is low here; null while it is above its level.
+  lowStockNotifiedAt DateTime?
   updatedAt DateTime @updatedAt
   product   Product  @relation(fields: [productId], references: [id])
   branch    Branch   @relation(fields: [branchId], references: [id])

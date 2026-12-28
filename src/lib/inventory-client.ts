@@ -22,8 +22,35 @@ export type InventoryProduct = {
   costPrice: string | null;
   stock: number;
   lowStockThreshold: number;
+  /** Optional expiry date, YYYY-MM-DD. */
+  expiryDate?: string | null;
   status: "In stock" | "Low stock" | "Out of stock";
 };
+
+export type InventoryAlerts = {
+  lowStockCount: number; expiringCount: number;
+  lowStock: { id: string; name: string; sku: string; stock: number; lowStockThreshold: number }[];
+  expiring: { id: string; name: string; sku: string; expiryDate: string; stock: number; daysLeft: number }[];
+};
+
+/** Products that are low on stock, expired, or expiring within 30 days in the selected branch. */
+export function getInventoryAlerts(context: Pick<InventoryContext, "businessId" | "branchId">): Promise<InventoryAlerts> {
+  const query = new URLSearchParams({ businessId: context.businessId, branchId: context.branchId });
+  return inventoryFetch<InventoryAlerts>("/api/inventory/alerts?" + query.toString());
+}
+
+/** "Expired 3 days ago", "Expires today", "Expires in 12 days" or "Expires 14 Mar 2027". */
+export function expiryLabel(date: string | null | undefined, now: number = Date.now()): string {
+  if (!date) return "";
+  const day = Date.parse(date + "T00:00:00.000Z");
+  if (!Number.isFinite(day)) return "";
+  const today = Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00.000Z");
+  const days = Math.round((day - today) / 86_400_000);
+  if (days < 0) return "Expired " + (days === -1 ? "yesterday" : -days + " days ago");
+  if (days === 0) return "Expires today";
+  if (days <= 30) return "Expires in " + days + (days === 1 ? " day" : " days");
+  return "Expires " + new Date(day).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
 
 export type InventoryCategory = {
   id: string;

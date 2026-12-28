@@ -42,6 +42,12 @@ export class InventoryController {
     return this.inventory.deleteCategory(req.userId, categoryId, dto.businessId);
   }
 
+  @Get('alerts')
+  @ApiOperation({ summary: 'Products that are low on stock, expired or expiring within 30 days in one branch' })
+  alerts(@Req() req: AuthenticatedRequest, @Query() query: InventoryScopeQueryDto) {
+    return this.inventory.alerts(req.userId, query);
+  }
+
   @Get('products')
   @ApiOperation({ summary: 'List a business catalogue with stock in one authorised branch' })
   products(@Req() req: AuthenticatedRequest, @Query() query: InventoryProductsQueryDto) {

@@ -7,6 +7,7 @@ import { KScreen } from '@/components/kassa-demo/ui';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { useKassaSession } from '@/components/kassa-demo/api';
 import { canAccess } from '@/components/kassa-demo/access';
+import { expiryLabel, stockAlertSummary, stockAlertsPath, type StockAlerts } from '@/components/kassa-demo/stock-alerts';
 
 type CashierDashboard = {
   scope: { businessId: string; branchId: string; timezone: string };
@@ -52,6 +53,7 @@ export default function CashierHome() {
   const canViewTransactions = canAccess(scope, 'View transactions');
   const canAddProduct = canAccess(scope, 'Manage products & inventory');
   const isOwner = scope?.myRole === 'Owner';
+  const [stockAlerts, setStockAlerts] = useState<StockAlerts | null>(null);
   const [plan, setPlan] = useState<{ status: 'ACTIVE' | 'EXPIRED' | 'NOT_ACTIVE'; planName: string | null; expiresAt: string | null } | null>(null);
   const go = (path: string) => router.push(path as Href);
 
@@ -112,11 +114,16 @@ export default function CashierHome() {
         .then(data => { if (active) setPlan(data.subscription ?? null); })
         .catch(() => { if (active) setPlan(null); });
     }
+    if (scope && canAddProduct) {
+      request<StockAlerts>(stockAlertsPath(scope))
+        .then(data => { if (active) setStockAlerts(data); })
+        .catch(() => { if (active) setStockAlerts(null); });
+    }
     void refresh(() => active);
     void refreshProfit(() => active);
     void refreshOfflineQueue();
     return () => { active = false; };
-  }, [refresh, refreshProfit, refreshOfflineQueue, isOwner, businessId, request]));
+  }, [refresh, refreshProfit, refreshOfflineQueue, isOwner, businessId, request, scope, canAddProduct]));
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -136,6 +143,21 @@ export default function CashierHome() {
     <KScreen showBrand={false} showPreviewLabel={false}>
       <Text style={s.greeting}>{greeting}, {firstName}</Text>
       <Text style={s.intro}>Ready to make today&apos;s sales quick and easy.</Text>
+
+      {canAddProduct && !!stockAlertSummary(stockAlerts) && (
+        <Pressable accessibilityRole="button" accessibilityLabel={'Stock alerts: ' + stockAlertSummary(stockAlerts) + '. Open inventory.'}
+          onPress={() => go('/cashier/inventory')} style={s.stockAlert}>
+          <SymbolView name={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }} size={19} tintColor={C.orange} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.stockAlertTitle}>{stockAlertSummary(stockAlerts)}</Text>
+            <Text style={s.planNote} numberOfLines={2}>
+              {[...(stockAlerts?.lowStock ?? []).slice(0, 3).map(item => item.name + ' (' + item.stock + ' left)'),
+                ...(stockAlerts?.expiring ?? []).slice(0, 2).map(item => item.name + ' (' + expiryLabel(item.expiryDate).toLowerCase() + ')')].join(', ')}
+            </Text>
+          </View>
+          <Text style={s.resumeArrow}>›</Text>
+        </Pressable>
+      )}
 
       <View style={s.sectionHeading}>
         <Text style={s.sectionTitle}>Today&apos;s Activity</Text>
@@ -279,6 +301,8 @@ export default function CashierHome() {
 }
 
 const s = StyleSheet.create({
+  stockAlert: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFF7E8', borderColor: '#F2D9A6', borderWidth: 1, borderRadius: 12, padding: 13, marginBottom: 18 },
+  stockAlertTitle: { color: C.title, fontSize: 14, fontWeight: '800' },
   planCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12, padding: 13, marginTop: 14 },
   planTitle: { color: C.title, fontSize: 14, fontWeight: '800' },
   planNote: { color: C.muted, fontSize: 12, marginTop: 3 },
