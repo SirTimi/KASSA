@@ -9,7 +9,11 @@
     "scheme": "kassa",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/images/kassa-app-icon.png"
+      "icon": "./assets/images/kassa-app-icon.png",
+      "bundleIdentifier": "com.kassa.app",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
