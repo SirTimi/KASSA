@@ -88,7 +88,7 @@ export class SubscriptionService {
     };
   }
 
-  async initialize(userId: string, businessId: string, planCode: string) {
+  async initialize(userId: string, businessId: string, planCode: string, returnTo: 'web' | 'app' = 'web') {
     await this.owner(userId, businessId);
     const config = monnifyConfig();
     const { domain } = config;
@@ -151,7 +151,7 @@ export class SubscriptionService {
         customerEmail: owner.email, customerName: owner.fullName,
         paymentDescription: 'KASSA subscription: ' + plan.name,
         contractCode: config.contractCode,
-        redirectUrl: frontend + '/settings?billing=return',
+        redirectUrl: frontend + (returnTo === 'app' ? '/billing/app-return' : '/settings?billing=return'),
         paymentMethods: ['CARD', 'ACCOUNT_TRANSFER'],
       });
       if (result.paymentReference !== ref || !validMonnifyReference(result.transactionReference) ||

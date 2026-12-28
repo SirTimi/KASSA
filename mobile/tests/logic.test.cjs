@@ -194,3 +194,29 @@ test('expiry dates: real dates only, with a plain-language label', () => {
   assert.equal(stockAlertSummary({ lowStockCount: 3, expiringCount: 2 }), '3 products low on stock · 2 expired or expiring soon');
   assert.equal(stockAlertsPath({ businessId: 'b 1', branchId: 'x/2' }), 'inventory/alerts?businessId=b%201&branchId=x%2F2');
 });
+
+test('subscription payment pages: only the real provider for the current environment is opened', () => {
+  const { trustedCheckout, profitNeedsPlan, verificationMessage } = load(base + 'billing-rules.ts');
+  assert.equal(trustedCheckout('https://sdk.monnify.com/checkout/MNFY|12|20261228|000001', 'live'), true);
+  assert.equal(trustedCheckout('https://checkout.monnify.com/pay?ref=abc', 'live'), true);
+  assert.equal(trustedCheckout('https://sandbox.sdk.monnify.com/checkout/MNFY|12|20261228|000001', 'test'), true);
+  // A practice link is not accepted as live, and the other way round.
+  assert.equal(trustedCheckout('https://sandbox.sdk.monnify.com/checkout/x', 'live'), false);
+  assert.equal(trustedCheckout('https://sdk.monnify.com/checkout/x', 'test'), false);
+  // Look-alikes, the old provider, plain http and odd shapes are refused.
+  for (const bad of ['https://sdk.monnify.com.evil.example/checkout/x', 'https://evil.example/https://sdk.monnify.com/',
+    'https://user@sdk.monnify.com/x', 'https://sdk.monnify.com@evil.example/x', 'http://sdk.monnify.com/x',
+    'https://checkout.paystack.com/abc123', 'javascript:alert(1)', '', null, undefined, 42]) {
+    assert.equal(trustedCheckout(bad, 'live'), false, String(bad));
+  }
+  assert.equal(trustedCheckout('https://sdk.monnify.com/checkout/x', null), false);
+
+  assert.equal(profitNeedsPlan('Gross-profit overview requires a higher active KASSA subscription plan.'), true);
+  assert.equal(profitNeedsPlan('Missing permission: View financial overview'), false);
+  assert.equal(profitNeedsPlan(''), false);
+
+  assert.match(verificationMessage('SUCCEEDED'), /active/);
+  assert.match(verificationMessage('PENDING'), /not received yet/);
+  assert.match(verificationMessage('FAILED'), /did not go through/);
+  assert.match(verificationMessage('PARTIALLY_PAID'), /partially paid/);
+});

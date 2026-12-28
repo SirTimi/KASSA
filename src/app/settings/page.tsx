@@ -592,7 +592,7 @@ export default function SettingsPage() {
                     {billingCycle !== "monthly" && <p className="mt-3 text-sm font-semibold text-emerald-800">
                       Save {billing.plans.find(p => p.billingCycle === billingCycle)?.discountPercent ?? 0}% with {billingCycle === "annual" ? "annual" : "quarterly"} billing
                     </p>}
-                    {billing.subscription.status === "ACTIVE" && <p className="mt-3 text-xs text-gray-600">New plans start after your current paid period.</p>}
+                    {billing.subscription.status === "ACTIVE" && <p className="mt-3 text-xs text-gray-600">Renewing adds time after your current period. Upgrading to a bigger plan starts at once, with credit for the time you have not used.</p>}
                     <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                       {billing.plans.filter(plan => plan.billingCycle === billingCycle).map(plan =>
                         <div key={plan.code} className={"flex flex-col rounded-2xl border bg-white p-4 " +

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, Share, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, Share, StyleSheet, Switch, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as SQLite from 'expo-sqlite';
 import * as Print from 'expo-print';
@@ -11,6 +11,7 @@ import { canAccess } from '@/components/kassa-demo/access';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { getOfflineSaleQueueStatus } from '@/components/kassa-demo/offline-cash';
 import { InlineNotice, ScreenHeading, SmallAction, StatusChip } from '@/components/kassa-demo/business-ui';
+import { trustedCheckout, verificationMessage } from '@/components/kassa-demo/billing-rules';
 
 type Section = 'Business profile' | 'Subscription & Billing' | 'Business receiving accounts' |
   'Notifications' | 'Data Export' | 'Delete Account';
@@ -42,6 +43,7 @@ type SubscriptionEntitlement = {
 };
 type BillingState = {
   configured: boolean; environment: 'test' | 'live' | null;
+  entitlementEnvironment?: 'test' | 'live';
   currency: 'NGN';
   plans: { code: string; name: string; amountKobo: number; durationDays: number;
     testPricing: boolean; entitlement: SubscriptionEntitlement;
@@ -56,9 +58,6 @@ type BillingState = {
     status: string; environment: 'test' | 'live'; createdAt: string }[];
   automaticRenewal: false;
 };
-function validPaystackCheckout(url: string): boolean {
-  return /^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9/?=&._%-]+$/.test(url);
-}
 type NotificationKey = 'successfulPayments' | 'failedPayments' | 'lowStockAlerts' |
   'staffActivity' | 'securityAlerts' | 'productUpdates' |
   'channelEmail' | 'channelInApp' | 'channelSms';
@@ -263,12 +262,12 @@ function SettingsContent() {
     try {
       const result = await session.request<{
         authorizationUrl: string; reference: string; environment: 'test' | 'live';
-      }>('billing/initialize', { businessId, planCode });
-      if (!validPaystackCheckout(result.authorizationUrl)) {
-        throw new Error('Paystack returned an invalid checkout URL.');
+      }>('billing/initialize', { businessId, planCode, returnTo: 'app' });
+      if (!trustedCheckout(result.authorizationUrl, result.environment)) {
+        throw new Error('The payment page could not be opened safely. Nothing was charged. Please try again.');
       }
       await WebBrowser.openBrowserAsync(result.authorizationUrl);
-      setBillingMessage('If payment succeeded, tap Verify payment to confirm it with Paystack.');
+      setBillingMessage('Finish paying in the browser, then come back here. KASSA checks the payment when you return.');
       await refreshBilling();
     } catch (cause) {
       setBillingError(cause instanceof Error ? cause.message : 'Unable to start subscription.');
@@ -282,14 +281,27 @@ function SettingsContent() {
     try {
       const result = await session.request<{ status: string; expiresAt: string | null }>(
         'billing/verify', { businessId, reference });
-      setBillingMessage(result.status === 'SUCCEEDED'
-        ? 'Subscription verified. Your billing period has been updated.'
-        : 'Paystack status: ' + result.status + '. No subscription was activated.');
+      setBillingMessage(verificationMessage(result.status));
       await refreshBilling();
     } catch (cause) {
       setBillingError(cause instanceof Error ? cause.message : 'Subscription verification failed.');
     } finally { setBillingBusy(false); }
   };
+
+  // Android's browser does not tell the app when it closes, so the payment is
+  // checked when KASSA comes back to the front with an invoice still unpaid.
+  const pendingReference = billing?.pending?.reference ?? null;
+  const verifyRef = React.useRef(verifyBilling);
+  useEffect(() => { verifyRef.current = verifyBilling; });
+  useEffect(() => {
+    if (section !== 'Subscription & Billing' || !isOwner || !pendingReference) return;
+    let last = AppState.currentState;
+    const subscription = AppState.addEventListener('change', next => {
+      if (last !== 'active' && next === 'active') void verifyRef.current(pendingReference);
+      last = next;
+    });
+    return () => subscription.remove();
+  }, [section, isOwner, pendingReference]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -547,19 +559,20 @@ function SettingsContent() {
           {!!billing.scheduled && <InlineNotice text={'Next paid plan: ' + billing.scheduled.planName +
             (billing.scheduled.startsAt ? ' · Starts ' + new Date(billing.scheduled.startsAt).toLocaleDateString('en-NG') : '')}/>}
           <Text style={s.cardNote}>Manual renewal.</Text>
-          {billing.environment === 'test' && <InlineNotice warning text="No real funds will be charged."/>}
+          {billing.environment === 'test' && <InlineNotice warning text={'Practice mode: no real money is charged.' +
+            (billing.entitlementEnvironment === 'live' ? ' Practice payments do not activate a plan.' : '')}/>}
           {!billing.configured && <InlineNotice warning
             text="Subscription payments are currently unavailable."/>}
           {!!billing.pending && <>
             <Text style={s.groupTitle}>Payment awaiting verification</Text>
             <Text style={s.billingDetail}>{billing.pending.planName}</Text>
             <Text style={s.cardNote}>Reference: {billing.pending.reference}</Text>
-            {!!billing.pending.checkoutUrl && <SmallAction secondary label="Continue Paystack checkout"
+            {trustedCheckout(billing.pending.checkoutUrl, billing.environment) && <SmallAction secondary label="Continue to payment"
               disabled={billingBusy} onPress={() => {
-                if (billing.pending?.checkoutUrl && validPaystackCheckout(billing.pending.checkoutUrl))
+                if (trustedCheckout(billing.pending?.checkoutUrl, billing.environment))
                   void WebBrowser.openBrowserAsync(billing.pending.checkoutUrl);
               }}/>}
-            <SmallAction label={billingBusy ? 'Verifying…' : 'Verify payment'} disabled={billingBusy}
+            <SmallAction label={billingBusy ? 'Checking…' : 'Check payment'} disabled={billingBusy}
               onPress={() => { if (billing.pending) void verifyBilling(billing.pending.reference); }}/>
           </>}
         </>}
@@ -582,7 +595,10 @@ function SettingsContent() {
             Save {billing.plans.find(plan => plan.billingCycle === billingCycle)?.discountPercent ?? 0}% with {billingCycle === 'annual' ? 'annual' : 'quarterly'} billing
           </Text>}
           {billing.subscription.status === 'ACTIVE' && <Text style={s.cardNote}>
-            New plans start after your current paid period.
+            Renewing adds time after your current period. Upgrading to a bigger plan starts at once, with credit for the time you have not used.
+          </Text>}
+          {!!billing.pending && <Text style={s.cardNote}>
+            Choosing a different plan replaces your unpaid invoice.
           </Text>}
           {billing.plans.filter(plan => plan.billingCycle === billingCycle).map(plan => <View key={plan.code}
             style={[s.billingPlan, plan.tier === 'growth' && s.recommendedPlan]}>
@@ -600,7 +616,7 @@ function SettingsContent() {
             {['Sales & inventory', 'Customer management', 'Reports & analytics', 'Offline sales', 'Digital receipts', 'Gross profit & data export'].map(feature =>
               <Text key={feature} style={s.planFeature}>✓  {feature}</Text>)}
             <SmallAction label={(billing.subscription.status === 'ACTIVE' ? 'Renew with ' : 'Choose ') + (plan.tierName || plan.name)}
-              disabled={billingBusy || !billing.configured || !!billing.pending}
+              disabled={billingBusy || !billing.configured}
               onPress={() => { void subscribe(plan.code); }}/>
           </View>)}
           <Text style={s.cardNote}>All plans include core features. Staff permissions apply.</Text>
