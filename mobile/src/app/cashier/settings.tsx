@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Share, StyleSheet, Switch, Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as SQLite from 'expo-sqlite';
 import * as Print from 'expo-print';
 import * as WebBrowser from 'expo-web-browser';
@@ -178,7 +178,10 @@ function SettingsContent() {
   const canManageBusiness = canAccess(session.scope, 'Manage business settings');
   const availableSections = isOwner ? sections : (['Business profile', 'Notifications'] as Section[]);
   const userId = session.user?.id;
-  const [section, setSection] = useState<Section>('Business profile');
+  // The home screen's subscription card opens this screen on the billing section.
+  const { section: requested } = useLocalSearchParams<{ section?: string }>();
+  const [section, setSection] = useState<Section>(
+    requested === 'billing' && isOwner ? 'Subscription & Billing' : 'Business profile');
   const [menuOpen, setMenuOpen] = useState(false);
   const [profile, setProfile] = useState<BusinessSettings | null>(null);
   const [form, setForm] = useState({ businessName: '', businessType: '', branchAddress: '', branchPhone: '' });
@@ -240,6 +243,11 @@ function SettingsContent() {
         setBillingError(cause instanceof Error ? cause.message : 'Unable to load subscription billing.'); }
     } finally { if (alive()) setBillingLoading(false); }
   }, [businessId, isOwner, session]);
+
+  // Also when this screen was already open in the background.
+  useFocusEffect(useCallback(() => {
+    if (requested === 'billing' && isOwner) setSection('Subscription & Billing');
+  }, [requested, isOwner]));
 
   useFocusEffect(useCallback(() => {
     if (section !== 'Subscription & Billing' || !isOwner) return;

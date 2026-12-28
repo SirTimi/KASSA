@@ -43,8 +43,87 @@ export default function NewSale() {
     [query, category, store.catalog]
   );
 
+  // The current sale stays at the top however long the product list is.
+  const currentSale = <>
+      {store.pendingSale && (
+        <Text style={s.lockNotice}>This sale is awaiting payment. Finish or verify payment before changing its items.</Text>
+      )}
+      <View style={s.cartCard}>
+        <View style={[s.cartSummary, compact && s.cartSummaryCompact]}>
+          <View style={s.cartHeading}>
+            <View style={s.cartIconCircle}>
+              <SymbolView name={{ ios: 'basket', android: 'shopping_basket', web: 'shopping_basket' }} size={22} tintColor={C.green} />
+            </View>
+            <View style={s.cartInfo}>
+              <Text style={s.cartTitle}>Current sale</Text>
+              <Text style={s.cartCount}>{store.count} {store.count === 1 ? 'item' : 'items'} selected</Text>
+            </View>
+          </View>
+          <View style={[s.cartAmountWrap, compact && s.cartAmountWrapCompact]}>
+            <Text style={s.cartTotal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
+              accessibilityLabel={'Sale total ' + naira(store.total)}>{naira(store.total)}</Text>
+          </View>
+        </View>
+
+        <View style={s.cartActions}>
+          {store.count > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setShowItems(value => !value)}
+              style={s.editButton}
+            >
+              <Text style={s.editText}>{showItems ? 'Hide items' : 'Edit items'}</Text>
+            </Pressable>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Continue to payment"
+            disabled={store.count === 0}
+            onPress={() => router.push('/cashier/review-sale')}
+            style={[s.paymentButton, store.count === 0 && s.paymentDisabled]}
+          >
+            <Text style={[s.paymentText, store.count === 0 && s.paymentDisabledText]}>Continue to payment</Text>
+          </Pressable>
+        </View>
+
+        {showItems && store.count > 0 && (
+          <ScrollView style={s.cartDetails} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+            {store.lines.map(line => {
+              const item = store.catalog.find(product => product.id === line.id);
+              if (!item) return null;
+              return (
+                <View key={line.id} style={s.cartLine}>
+                  <View style={s.cartLineName}>
+                    <Text style={s.lineName}>{item.name}</Text>
+                    <Text style={s.lineMeta}>{naira(item.price)} each</Text>
+                  </View>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove one ${item.name}`} disabled={!!store.pendingSale} onPress={() => store.subtract(item.id)} style={s.quantityButton}>
+                    <Text style={s.quantityText}>−</Text>
+                  </Pressable>
+                  <Text style={s.quantityCount}>{line.quantity}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Add one ${item.name}`} disabled={!!store.pendingSale || line.quantity >= item.stock} onPress={() => store.add(item.id)} style={s.quantityButton}>
+                    <Text style={s.quantityText}>+</Text>
+                  </Pressable>
+                </View>
+              );
+            })}
+            <Pressable
+              disabled={!!store.pendingSale}
+              onPress={() => Alert.alert('Clear current sale?', 'All selected items will be removed.', [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Clear sale', style: 'destructive', onPress: () => { store.clear(); setShowItems(false); } },
+              ])}
+              style={s.clearButton}
+            >
+              <Text style={s.clearText}>Clear current sale</Text>
+            </Pressable>
+          </ScrollView>
+        )}
+      </View>
+  </>;
+
   return (
-    <KScreen showBrand={false} showPreviewLabel={false}>
+    <KScreen showBrand={false} showPreviewLabel={false} pinned={currentSale}>
       <View style={s.heading}>
         <View style={{ flex: 1 }}>
           <Text style={s.pageTitle}>New Sale</Text>
@@ -172,81 +251,6 @@ export default function NewSale() {
         </View>
       )}
 
-      {store.pendingSale && (
-        <Text style={s.lockNotice}>This sale is awaiting payment. Finish or verify payment before changing its items.</Text>
-      )}
-      <View style={s.cartCard}>
-        <View style={[s.cartSummary, compact && s.cartSummaryCompact]}>
-          <View style={s.cartHeading}>
-            <View style={s.cartIconCircle}>
-              <SymbolView name={{ ios: 'basket', android: 'shopping_basket', web: 'shopping_basket' }} size={22} tintColor={C.green} />
-            </View>
-            <View style={s.cartInfo}>
-              <Text style={s.cartTitle}>Current sale</Text>
-              <Text style={s.cartCount}>{store.count} {store.count === 1 ? 'item' : 'items'} selected</Text>
-            </View>
-          </View>
-          <View style={[s.cartAmountWrap, compact && s.cartAmountWrapCompact]}>
-            <Text style={s.cartTotal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
-              accessibilityLabel={'Sale total ' + naira(store.total)}>{naira(store.total)}</Text>
-          </View>
-        </View>
-
-        <View style={s.cartActions}>
-          {store.count > 0 && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setShowItems(value => !value)}
-              style={s.editButton}
-            >
-              <Text style={s.editText}>{showItems ? 'Hide items' : 'Edit items'}</Text>
-            </Pressable>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Continue to payment"
-            disabled={store.count === 0}
-            onPress={() => router.push('/cashier/review-sale')}
-            style={[s.paymentButton, store.count === 0 && s.paymentDisabled]}
-          >
-            <Text style={[s.paymentText, store.count === 0 && s.paymentDisabledText]}>Continue to payment</Text>
-          </Pressable>
-        </View>
-
-        {showItems && store.count > 0 && (
-          <View style={s.cartDetails}>
-            {store.lines.map(line => {
-              const item = store.catalog.find(product => product.id === line.id);
-              if (!item) return null;
-              return (
-                <View key={line.id} style={s.cartLine}>
-                  <View style={s.cartLineName}>
-                    <Text style={s.lineName}>{item.name}</Text>
-                    <Text style={s.lineMeta}>{naira(item.price)} each</Text>
-                  </View>
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove one ${item.name}`} disabled={!!store.pendingSale} onPress={() => store.subtract(item.id)} style={s.quantityButton}>
-                    <Text style={s.quantityText}>−</Text>
-                  </Pressable>
-                  <Text style={s.quantityCount}>{line.quantity}</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Add one ${item.name}`} disabled={!!store.pendingSale || line.quantity >= item.stock} onPress={() => store.add(item.id)} style={s.quantityButton}>
-                    <Text style={s.quantityText}>+</Text>
-                  </Pressable>
-                </View>
-              );
-            })}
-            <Pressable
-              disabled={!!store.pendingSale}
-              onPress={() => Alert.alert('Clear current sale?', 'All selected items will be removed.', [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Clear sale', style: 'destructive', onPress: () => { store.clear(); setShowItems(false); } },
-              ])}
-              style={s.clearButton}
-            >
-              <Text style={s.clearText}>Clear current sale</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
     </KScreen>
   );
 }
@@ -306,8 +310,8 @@ const s = StyleSheet.create({
   addedCircle: { backgroundColor: '#08765B' },
   emptyResults: { borderWidth: 1, borderColor: C.border, borderRadius: 12, padding: 20, backgroundColor: C.white },
   emptyText: { color: C.muted, fontSize: 14 },
-  lockNotice: { color: C.orange, fontSize: 14, marginTop: 14, lineHeight: 20 },
-  cartCard: { marginTop: 22, backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 13, padding: 13 },
+  lockNotice: { color: C.orange, fontSize: 13, marginBottom: 8, lineHeight: 19 },
+  cartCard: { backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 13, padding: 13 },
   cartSummary: { flexDirection: 'row', alignItems: 'center', width: '100%', minWidth: 0 },
   cartSummaryCompact: { flexDirection: 'column', alignItems: 'stretch' },
   cartHeading: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 },
@@ -325,7 +329,7 @@ const s = StyleSheet.create({
   paymentDisabled: { backgroundColor: '#E5E7EB' },
   paymentText: { color: C.white, fontWeight: '800', fontSize: 14 },
   paymentDisabledText: { color: C.faint },
-  cartDetails: { borderTopWidth: 1, borderTopColor: C.border, marginTop: 14, paddingTop: 6 },
+  cartDetails: { borderTopWidth: 1, borderTopColor: C.border, marginTop: 14, paddingTop: 6, maxHeight: 230 },
   cartLine: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, gap: 6 },
   cartLineName: { flex: 1 },
   lineName: { fontSize: 14, fontWeight: '700', color: C.title },

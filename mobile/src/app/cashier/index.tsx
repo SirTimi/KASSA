@@ -51,6 +51,8 @@ export default function CashierHome() {
   const canSell = canAccess(scope, 'Manage sales');
   const canViewTransactions = canAccess(scope, 'View transactions');
   const canAddProduct = canAccess(scope, 'Manage products & inventory');
+  const isOwner = scope?.myRole === 'Owner';
+  const [plan, setPlan] = useState<{ status: 'ACTIVE' | 'EXPIRED' | 'NOT_ACTIVE'; planName: string | null; expiresAt: string | null } | null>(null);
   const go = (path: string) => router.push(path as Href);
 
   const refresh = useCallback(async (isCurrent: () => boolean = () => true) => {
@@ -98,14 +100,23 @@ export default function CashierHome() {
     }
   }, [scope, financialAllowed, session]);
 
+  const request = session.request;
+  const businessId = scope?.businessId;
   // Refetch after each completed payment and whenever the cashier returns home.
   useFocusEffect(useCallback(() => {
     let active = true;
+    if (isOwner && businessId) {
+      // The plan line on the subscription card; the card still opens without it.
+      request<{ subscription: { status: 'ACTIVE' | 'EXPIRED' | 'NOT_ACTIVE'; planName: string | null; expiresAt: string | null } }>(
+        'billing/status?businessId=' + encodeURIComponent(businessId))
+        .then(data => { if (active) setPlan(data.subscription ?? null); })
+        .catch(() => { if (active) setPlan(null); });
+    }
     void refresh(() => active);
     void refreshProfit(() => active);
     void refreshOfflineQueue();
     return () => { active = false; };
-  }, [refresh, refreshProfit, refreshOfflineQueue]));
+  }, [refresh, refreshProfit, refreshOfflineQueue, isOwner, businessId, request]));
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -177,6 +188,50 @@ export default function CashierHome() {
         </Pressable>
       </View> : null}
 
+      <Text style={[s.sectionTitle, s.actionsHeading]}>Quick Actions</Text>
+      <View style={s.actionsRow}>
+        {quickActions.filter(action =>
+          action.label === 'Transactions' ? canViewTransactions :
+          action.label === 'Add product' ? canAddProduct : canSell).map(action => (
+          <Pressable
+            key={action.label}
+            accessibilityRole="button"
+            accessibilityLabel={action.label}
+            style={s.quickAction}
+            onPress={() => go(action.route)}
+          >
+            <View style={s.actionIcon}>
+              <SymbolView name={action.icon} size={19} tintColor={C.green} />
+            </View>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+              style={s.actionText}>{action.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {count > 0 && (
+        <Pressable onPress={() => go('/cashier/new-sale')} style={s.resumeSale}>
+          <Text style={s.resumeText}>Resume current sale ({count} items)</Text>
+          <Text style={s.resumeArrow}>›</Text>
+        </Pressable>
+      )}
+
+      {isOwner && (
+        <Pressable accessibilityRole="button" accessibilityLabel="View subscription plans"
+          onPress={() => router.push({ pathname: '/cashier/settings', params: { section: 'billing' } })} style={s.planCard}>
+          <View style={s.actionIcon}>
+            <SymbolView name={{ ios: 'creditcard', android: 'credit_card', web: 'credit_card' }} size={19} tintColor={C.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.planTitle}>{plan ? (plan.status === 'ACTIVE' ? plan.planName || 'Active subscription' : plan.status === 'EXPIRED' ? 'Subscription expired' : 'Free plan') : 'Subscription'}</Text>
+            <Text style={s.planNote}>{plan?.status === 'ACTIVE' && plan.expiresAt
+              ? 'Renews or ends ' + new Date(plan.expiresAt).toLocaleDateString('en-NG') + ' · Manage plan'
+              : 'View plans and subscribe'}</Text>
+          </View>
+          <Text style={s.resumeArrow}>›</Text>
+        </Pressable>
+      )}
+
       <View style={[s.sectionHeading, s.recentHeading]}>
         <Text style={s.sectionTitle}>Recent Sales</Text>
         <Pressable
@@ -215,34 +270,6 @@ export default function CashierHome() {
         </Pressable>
       ))}
 
-      <Text style={[s.sectionTitle, s.actionsHeading]}>Quick Actions</Text>
-      <View style={s.actionsRow}>
-        {quickActions.filter(action =>
-          action.label === 'Transactions' ? canViewTransactions :
-          action.label === 'Add product' ? canAddProduct : canSell).map(action => (
-          <Pressable
-            key={action.label}
-            accessibilityRole="button"
-            accessibilityLabel={action.label}
-            style={s.quickAction}
-            onPress={() => go(action.route)}
-          >
-            <View style={s.actionIcon}>
-              <SymbolView name={action.icon} size={19} tintColor={C.green} />
-            </View>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
-              style={s.actionText}>{action.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {count > 0 && (
-        <Pressable onPress={() => go('/cashier/new-sale')} style={s.resumeSale}>
-          <Text style={s.resumeText}>Resume current sale ({count} items)</Text>
-          <Text style={s.resumeArrow}>›</Text>
-        </Pressable>
-      )}
-
       <Pressable onPress={() => go('/cashier/switch-branch')} style={s.branchLink}>
         <Text style={s.branchText}>Current branch: {scope.branchName}</Text>
         <Text style={s.branchAction}>Switch ›</Text>
@@ -252,6 +279,9 @@ export default function CashierHome() {
 }
 
 const s = StyleSheet.create({
+  planCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12, padding: 13, marginTop: 14 },
+  planTitle: { color: C.title, fontSize: 14, fontWeight: '800' },
+  planNote: { color: C.muted, fontSize: 12, marginTop: 3 },
   greeting: { color: C.title, fontSize: 28, fontWeight: '800', letterSpacing: -0.45 },
   loginButton: { backgroundColor: C.green, borderRadius: 10, paddingVertical: 16, paddingHorizontal: 18, alignItems: 'center' },
   loginButtonText: { color: C.white, fontSize: 14, fontWeight: '800' },
