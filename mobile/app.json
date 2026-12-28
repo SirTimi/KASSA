@@ -10,7 +10,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/images/kassa-app-icon.png",
-      "bundleIdentifier": "com.kassa.app",
+      "bundleIdentifier": "com.kassa.pos",
       "config": {
         "usesNonExemptEncryption": false
       }
@@ -21,7 +21,7 @@
         "foregroundImage": "./assets/images/kassa-adaptive-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.kassa.app"
+      "package": "com.kassa.pos"
     },
     "web": {
       "output": "server",
