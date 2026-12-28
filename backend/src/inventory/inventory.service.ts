@@ -5,9 +5,11 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
 import {
+  BulkProductsDto,
   CategoryCreateDto, CategoryUpdateDto, InventoryScopeQueryDto, ProductCreateDto, RestockDto, AssignProductBarcodeDto,
   InventoryProductsQueryDto, ProductUpdateDto, ProductArchiveDto, StockAdjustmentDto,
 } from './dto/inventory.dto';
+import { checkBulkRow } from './bulk-products';
 import { checkLowStock, dateOnly, parseExpiryDate } from './low-stock-alerts';
 
 function stockStatus(quantity: number, threshold: number) {
@@ -271,6 +273,87 @@ export class InventoryService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Adds many products from a spreadsheet. Owner only. Each row is saved on its
+   * own: good rows are created, and every other row comes back with the reason
+   * it was not, so one mistake does not lose the whole upload. Existing
+   * products are never changed; a row whose SKU or barcode is already in use is
+   * reported and left alone. Categories named in the file are created if missing.
+   */
+  async bulkCreateProducts(userId: string, dto: BulkProductsDto) {
+    await this.requireOwnerBranch(userId, dto.businessId, dto.branchId);
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: dto.branchId, businessId: dto.businessId, isActive: true }, select: { id: true },
+    });
+    if (!branch) throw new NotFoundException('Active branch not found in this business');
+    const key = (value: string) => value.trim().toLowerCase();
+    const categories = new Map((await this.prisma.category.findMany({
+      where: { businessId: dto.businessId }, select: { id: true, name: true, isActive: true },
+    })).map(category => [key(category.name), category]));
+    const seenSkus = new Set<string>();
+    const results: { row: number; sku: string; status: 'created' | 'error'; message?: string }[] = [];
+    let createdCategories = 0;
+
+    for (let index = 0; index < dto.rows.length; index++) {
+      const checked = checkBulkRow(dto.rows[index]);
+      const rawSku = typeof dto.rows[index]?.sku === 'string' ? (dto.rows[index].sku as string).trim().slice(0, 100) : '';
+      if ('error' in checked) { results.push({ row: index, sku: rawSku, status: 'error', message: checked.error }); continue; }
+      const row = checked.row;
+      if (seenSkus.has(key(row.sku))) {
+        results.push({ row: index, sku: row.sku, status: 'error', message: 'This SKU appears more than once in the file.' });
+        continue;
+      }
+      seenSkus.add(key(row.sku));
+      try {
+        let category = categories.get(key(row.category));
+        if (category && !category.isActive) {
+          results.push({ row: index, sku: row.sku, status: 'error', message: 'Category "' + category.name + '" is inactive. Make it active or use another.' });
+          continue;
+        }
+        if (!category) {
+          category = await this.prisma.category.create({
+            data: { businessId: dto.businessId, name: row.category }, select: { id: true, name: true, isActive: true },
+          });
+          categories.set(key(row.category), category);
+          createdCategories++;
+        }
+        const categoryId = category.id;
+        await this.prisma.$transaction(async (tx) => {
+          const product = await tx.product.create({
+            data: {
+              businessId: dto.businessId, categoryId, name: row.name, sku: row.sku, barcode: row.barcode,
+              brand: row.brand, unit: row.unit, description: row.description,
+              sellingPrice: row.sellingPrice, costPrice: row.costPrice,
+              lowStockThreshold: row.lowStockThreshold, expiryDate: row.expiryDate,
+            },
+            select: { id: true },
+          });
+          await tx.stockBalance.create({
+            data: { productId: product.id, branchId: dto.branchId, quantity: row.currentStock,
+              // Imported already at or below its level: listed as low, but no email per row.
+              lowStockNotifiedAt: row.currentStock <= row.lowStockThreshold ? new Date() : null },
+          });
+          if (row.currentStock > 0) {
+            await tx.stockMovement.create({
+              data: { productId: product.id, branchId: dto.branchId, delta: row.currentStock, reason: 'INITIAL_STOCK',
+                note: 'Bulk upload', createdById: userId },
+            });
+          }
+        });
+        results.push({ row: index, sku: row.sku, status: 'created' });
+      } catch (error: unknown) {
+        const duplicate = (error as { code?: string })?.code === 'P2002';
+        results.push({ row: index, sku: row.sku, status: 'error',
+          message: duplicate ? 'A product with this SKU or barcode already exists.' : 'This row could not be saved. Try it again.' });
+      }
+    }
+    return {
+      created: results.filter(result => result.status === 'created').length,
+      failed: results.filter(result => result.status === 'error').length,
+      createdCategories, results,
+    };
   }
 
   async updateProduct(userId: string, productId: string, dto: ProductUpdateDto) {

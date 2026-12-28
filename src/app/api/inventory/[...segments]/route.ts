@@ -15,6 +15,7 @@ function resolvePath(segments: string[], method: "GET" | "POST" | "PATCH" | "DEL
     return segments[0];
   }
   if (method === "GET" && segments.length === 1 && segments[0] === "alerts") return "alerts";
+  if (method === "POST" && segments.length === 2 && segments[0] === "products" && segments[1] === "bulk") return "products/bulk";
   if (method === "GET" && segments.length === 3 && segments[0] === "products" && segments[2] === "history" &&
       /^[a-f0-9-]{36}$/i.test(segments[1])) {
     return `products/${segments[1]}/history`;

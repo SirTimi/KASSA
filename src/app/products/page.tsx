@@ -483,7 +483,12 @@ function ProductsPageContent() {
           </div> 
  
           {/* Action Button */} 
-          <div className="flex justify-start lg:justify-end"> 
+          <div className="flex flex-wrap justify-start gap-3 lg:justify-end"> 
+            {activeTab === "Catalogue" && context?.myRole === "Owner" && (
+              <Link href="/products/import" className="inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white px-5 py-2.5 text-sm font-medium text-gray-800 hover:bg-gray-50">
+                Import products
+              </Link>
+            )}
             <Link 
               href={ 
                 activeTab === "Catalogue" 
