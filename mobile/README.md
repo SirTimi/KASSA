@@ -79,6 +79,17 @@ up push notifications; it creates the Apple push key for you.
 Builds without these still work; that phone simply receives no push
 notifications. Push notifications cannot be tested on a simulator or in Expo Go.
 
+## iOS simulator build
+
+```sh
+npx eas-cli build --profile simulator --platform ios
+```
+
+Produces a `.tar.gz` holding the `.app` for the iOS Simulator. It needs no
+Apple sign-in. The Simulator only runs on a Mac; on Windows the file can be
+uploaded to a browser-based simulator service instead. The camera (barcode
+scanning, product photos) and push notifications do not work in a simulator.
+
 ## Checks
 
 ```bash
