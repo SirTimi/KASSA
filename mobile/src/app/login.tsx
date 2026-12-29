@@ -194,6 +194,9 @@ export default function LoginScreen() {
     </Text>
   </Pressable>
 </View>
+<Text style={styles.invitedNote}>
+  Invited to join a business? Open the invitation link you were sent to create your password, then sign in here.
+</Text>
 
 </View>
   
@@ -372,6 +375,14 @@ signUpLink: {
   fontSize: 14,
   fontWeight: "bold",
   color: "#0F6E56",
+},
+invitedNote: {
+  fontSize: 13,
+  lineHeight: 19,
+  color: "#5F6B66",
+  textAlign: "center",
+  marginTop: 12,
+  paddingHorizontal: 8,
 },
 
 dot: {

@@ -173,8 +173,14 @@ export default function StaffAndBranches() {
       // After "#": that part of a link is never sent to servers or kept in their logs.
       ? base + '/staff-invite#token=' + encodeURIComponent(inviteResult.token)
       : '';
-    const message = destination || 'KASSA staff invite token: ' + inviteResult.token +
-      '\nOpen the KASSA Web staff invitation page and enter this token. Contact the sender for the correct website.';
+    const invitedBy = scope?.businessName ? scope.businessName + ' has' : 'You have been';
+    const message = destination
+      ? invitedBy + ' invited you to join their team on KASSA.\n\n' +
+        '1. Open this link and create your password:\n' + destination + '\n\n' +
+        '2. Then sign in to the KASSA app with your email and that password.\n\n' +
+        'Do not choose "Create business account"; that is for owners starting a new business. The link works once.'
+      : 'KASSA staff invite token: ' + inviteResult.token +
+        '\nOpen the KASSA Web staff invitation page and enter this token. Contact the sender for the correct website.';
     try { await Share.share({ message }); }
     catch { setError('Unable to share the invitation. The saved invitation remains pending.'); }
   };

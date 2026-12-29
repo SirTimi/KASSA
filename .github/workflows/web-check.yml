@@ -34,6 +34,6 @@ jobs:
       - name: Lint
         run: npx eslint --max-warnings 0
       - name: Remembered session regression tests
-        run: node --test tests/session-refresh.test.cjs tests/product-import.test.cjs tests/referral.test.cjs
+        run: node --test tests/session-refresh.test.cjs tests/product-import.test.cjs tests/referral.test.cjs tests/permission-gates.test.cjs
       - name: TypeScript and production build
         run: npm run build
