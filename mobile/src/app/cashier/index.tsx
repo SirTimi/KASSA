@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { C, naira } from '@/components/kassa-demo/theme';
@@ -9,6 +9,9 @@ import { useKassaSession } from '@/components/kassa-demo/api';
 import { canAccess } from '@/components/kassa-demo/access';
 import { profitNeedsPlan } from '@/components/kassa-demo/billing-rules';
 import { expiryLabel, stockAlertSummary, stockAlertsPath, type StockAlerts } from '@/components/kassa-demo/stock-alerts';
+
+// Plans are sold in the Android app only; the iPhone app shows the current plan and no way to buy.
+const sellsPlans = Platform.OS === 'android';
 
 type CashierDashboard = {
   scope: { businessId: string; branchId: string; timezone: string };
@@ -184,8 +187,8 @@ export default function CashierHome() {
         </View>
       </View>
 
-      {financialAllowed && profitNeedsPlan(profitError) ? (
-        // Profit is hidden only by the plan. The app states that and nothing more: plans are not sold here.
+      {financialAllowed && profitNeedsPlan(profitError) && !sellsPlans ? (
+        // iPhone: say that profit is not on the plan and nothing more. Plans are not sold there.
         <View style={s.profitCard}>
           <View style={{ flex: 1 }}>
             <Text style={s.cardLabel}>Estimated gross profit today</Text>
@@ -193,6 +196,20 @@ export default function CashierHome() {
             <Text style={s.profitNote}>Gross profit is not included in this business&apos;s current plan.</Text>
           </View>
         </View>
+      ) : financialAllowed && profitNeedsPlan(profitError) ? (
+        // Profit is hidden only by the plan: say so, and take the owner straight to the plans.
+        <Pressable accessibilityRole={isOwner ? 'button' : undefined} disabled={!isOwner}
+          accessibilityLabel={isOwner ? 'See subscription plans to unlock gross profit' : undefined}
+          onPress={() => router.push({ pathname: '/cashier/settings', params: { section: 'billing' } })}
+          style={[s.profitCard, s.profitUpgrade]}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.cardLabel}>Estimated gross profit today</Text>
+            <Text style={s.profitAmount}>Premium feature</Text>
+            <Text style={s.profitNote}>{isOwner ? 'Gross profit is part of the paid plans. Tap to see plans and subscribe.' :
+              'Gross profit is part of the paid plans. Ask the business owner to subscribe.'}</Text>
+          </View>
+          {isOwner && <Text style={s.resumeArrow}>›</Text>}
+        </Pressable>
       ) : financialAllowed && (
         <View style={s.profitCard}>
           <View style={{ flex: 1 }}>
@@ -249,7 +266,7 @@ export default function CashierHome() {
       )}
 
       {isOwner && (
-        <Pressable accessibilityRole="button" accessibilityLabel="View your plan"
+        <Pressable accessibilityRole="button" accessibilityLabel={sellsPlans ? 'View subscription plans' : 'View your plan'}
           onPress={() => router.push({ pathname: '/cashier/settings', params: { section: 'billing' } })} style={s.planCard}>
           <View style={s.actionIcon}>
             <SymbolView name={{ ios: 'creditcard', android: 'credit_card', web: 'credit_card' }} size={19} tintColor={C.green} />
@@ -257,8 +274,9 @@ export default function CashierHome() {
           <View style={{ flex: 1 }}>
             <Text style={s.planTitle}>{plan ? (plan.status === 'ACTIVE' ? plan.planName || 'Active subscription' : plan.status === 'EXPIRED' ? 'Subscription expired' : 'Free plan') : 'Subscription'}</Text>
             <Text style={s.planNote}>{plan?.status === 'ACTIVE' && plan.expiresAt
-              ? 'Ends ' + new Date(plan.expiresAt).toLocaleDateString('en-NG')
-              : 'View your plan'}</Text>
+              ? (sellsPlans ? 'Renews or ends ' + new Date(plan.expiresAt).toLocaleDateString('en-NG') + ' · Manage plan'
+                : 'Ends ' + new Date(plan.expiresAt).toLocaleDateString('en-NG'))
+              : sellsPlans ? 'View plans and subscribe' : 'View your plan'}</Text>
           </View>
           <Text style={s.resumeArrow}>›</Text>
         </Pressable>
@@ -327,6 +345,7 @@ const s = StyleSheet.create({
   profitCard: { backgroundColor: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 12, marginTop: 12, paddingHorizontal: 17, paddingVertical: 16 },
   profitAmount: { color: C.green, fontSize: 23, fontWeight: '800', marginTop: 8 },
   profitNote: { color: C.muted, fontSize: 13, marginTop: 5 },
+  profitUpgrade: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   sectionHeading: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     marginTop: 24, marginBottom: 13,
