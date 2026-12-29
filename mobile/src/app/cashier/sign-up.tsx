@@ -324,7 +324,7 @@ export default function SignUp() {
               keyboardType="phone-pad" placeholder="+234..."/>
           </View>
         ))}
-        <View style={s.info}><Text style={s.infoText}>Additional branches are available with eligible paid plans. Set up your main branch first.</Text></View>
+        <View style={s.info}><Text style={s.infoText}>The number of branches depends on your plan. Set up your main branch first.</Text></View>
       </>}
 
       {step === 3 && <>
