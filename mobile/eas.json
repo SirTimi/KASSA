@@ -26,6 +26,12 @@
         "EXPO_PUBLIC_KASSA_WEB_URL": "https://kassa.com.ng"
       }
     },
+    "simulator": {
+      "extends": "preview",
+      "ios": {
+        "simulator": true
+      }
+    },
     "production": {
       "distribution": "store",
       "environment": "production",

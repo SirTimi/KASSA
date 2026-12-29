@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, AppState, Pressable, Share, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Pressable, Share, StyleSheet, Switch, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as SQLite from 'expo-sqlite';
 import * as Print from 'expo-print';
-import * as WebBrowser from 'expo-web-browser';
 import { KCard, KField, KScreen } from '@/components/kassa-demo/ui';
 import { C, naira } from '@/components/kassa-demo/theme';
 import { useKassaSession } from '@/components/kassa-demo/api';
@@ -11,7 +10,6 @@ import { canAccess } from '@/components/kassa-demo/access';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { getOfflineSaleQueueStatus } from '@/components/kassa-demo/offline-cash';
 import { InlineNotice, ScreenHeading, SmallAction, StatusChip } from '@/components/kassa-demo/business-ui';
-import { trustedCheckout, verificationMessage } from '@/components/kassa-demo/billing-rules';
 
 type Section = 'Business profile' | 'Subscription & Billing' | 'Business receiving accounts' |
   'Notifications' | 'Data Export' | 'Delete Account';
@@ -26,15 +24,6 @@ type BusinessSettings = {
 };
 type Bank = { id: string; bankName: string; accountNumber: string; accountName: string; isDefault: boolean };
 type BillingCycle = 'monthly' | 'quarterly' | 'annual';
-const billingCycles: { code: BillingCycle; label: string; period: string }[] = [
-  { code: 'monthly', label: 'Monthly', period: 'month' },
-  { code: 'quarterly', label: 'Quarterly', period: 'quarter' },
-  { code: 'annual', label: 'Annually', period: 'year' },
-];
-const planDescriptions: Record<string, string> = {
-  starter: 'For small businesses', growth: 'For growing businesses',
-  business: 'For established businesses', enterprise: 'For larger retail operations',
-};
 type SubscriptionEntitlement = {
   tier: 'free' | 'monthly' | 'quarterly' | 'annual' | 'starter' | 'growth' | 'business' | 'enterprise';
   ownerIncluded?: boolean;
@@ -201,11 +190,8 @@ function SettingsContent() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [billing, setBilling] = useState<BillingState | null>(null);
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [billingLoading, setBillingLoading] = useState(false);
-  const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState('');
-  const [billingMessage, setBillingMessage] = useState('');
 
   const request = session.request;
   const loadProfile = useCallback(async (alive: () => boolean = () => true) => {
@@ -255,53 +241,6 @@ function SettingsContent() {
     void refreshBilling(() => active);
     return () => { active = false; };
   }, [section, isOwner, refreshBilling]));
-
-  const subscribe = async (planCode: string) => {
-    if (!businessId || !isOwner || billingBusy || !billing?.configured) return;
-    setBillingBusy(true); setBillingError(''); setBillingMessage('');
-    try {
-      const result = await session.request<{
-        authorizationUrl: string; reference: string; environment: 'test' | 'live';
-      }>('billing/initialize', { businessId, planCode, returnTo: 'app' });
-      if (!trustedCheckout(result.authorizationUrl, result.environment)) {
-        throw new Error('The payment page could not be opened safely. Nothing was charged. Please try again.');
-      }
-      await WebBrowser.openBrowserAsync(result.authorizationUrl);
-      setBillingMessage('Finish paying in the browser, then come back here. KASSA checks the payment when you return.');
-      await refreshBilling();
-    } catch (cause) {
-      setBillingError(cause instanceof Error ? cause.message : 'Unable to start subscription.');
-      await refreshBilling();
-    } finally { setBillingBusy(false); }
-  };
-
-  const verifyBilling = async (reference: string) => {
-    if (!businessId || !isOwner || billingBusy) return;
-    setBillingBusy(true); setBillingError(''); setBillingMessage('');
-    try {
-      const result = await session.request<{ status: string; expiresAt: string | null }>(
-        'billing/verify', { businessId, reference });
-      setBillingMessage(verificationMessage(result.status));
-      await refreshBilling();
-    } catch (cause) {
-      setBillingError(cause instanceof Error ? cause.message : 'Subscription verification failed.');
-    } finally { setBillingBusy(false); }
-  };
-
-  // Android's browser does not tell the app when it closes, so the payment is
-  // checked when KASSA comes back to the front with an invoice still unpaid.
-  const pendingReference = billing?.pending?.reference ?? null;
-  const verifyRef = React.useRef(verifyBilling);
-  useEffect(() => { verifyRef.current = verifyBilling; });
-  useEffect(() => {
-    if (section !== 'Subscription & Billing' || !isOwner || !pendingReference) return;
-    let last = AppState.currentState;
-    const subscription = AppState.addEventListener('change', next => {
-      if (last !== 'active' && next === 'active') void verifyRef.current(pendingReference);
-      last = next;
-    });
-    return () => subscription.remove();
-  }, [section, isOwner, pendingReference]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -543,12 +482,11 @@ function SettingsContent() {
         <Text style={s.businessName}>{profile?.businessName || session.scope?.businessName || 'KASSA Business'}</Text>
         {billingLoading && <Text style={s.cardNote}>Loading subscription…</Text>}
         {!!billingError && <InlineNotice text={billingError} warning/>}
-        {!!billingMessage && <InlineNotice text={billingMessage}/>}
         {billing && <>
           <StatusChip label={billing.subscription.status === 'ACTIVE' ? 'Active' :
             billing.subscription.status === 'EXPIRED' ? 'Expired' : 'Not active'}
             color={billing.subscription.status === 'ACTIVE' ? 'green' : 'orange'}/>
-          <Text style={s.billingDetail}>{billing.subscription.planName || 'No subscription purchased'}</Text>
+          <Text style={s.billingDetail}>{billing.subscription.planName || 'Free plan'}</Text>
           {!!billing.subscription.expiresAt && <Text style={s.cardNote}>
             Expires {new Date(billing.subscription.expiresAt).toLocaleDateString('en-NG')}
           </Text>}
@@ -556,72 +494,13 @@ function SettingsContent() {
           <Text style={s.cardNote}>
             Includes {billing.entitlement.maxBranches} branch(es) and {billing.entitlement.maxStaff} staff account(s){billing.entitlement.ownerIncluded === false ? ', excluding the owner.' : ', including the owner.'}
           </Text>
-          {!!billing.scheduled && <InlineNotice text={'Next paid plan: ' + billing.scheduled.planName +
+          {!!billing.scheduled && <InlineNotice text={'Next plan: ' + billing.scheduled.planName +
             (billing.scheduled.startsAt ? ' · Starts ' + new Date(billing.scheduled.startsAt).toLocaleDateString('en-NG') : '')}/>}
-          <Text style={s.cardNote}>Manual renewal.</Text>
-          {billing.environment === 'test' && <InlineNotice warning text={'Practice mode: no real money is charged.' +
-            (billing.entitlementEnvironment === 'live' ? ' Practice payments do not activate a plan.' : '')}/>}
-          {!billing.configured && <InlineNotice warning
-            text="Subscription payments are currently unavailable."/>}
-          {!!billing.pending && <>
-            <Text style={s.groupTitle}>Payment awaiting verification</Text>
-            <Text style={s.billingDetail}>{billing.pending.planName}</Text>
-            <Text style={s.cardNote}>Reference: {billing.pending.reference}</Text>
-            {trustedCheckout(billing.pending.checkoutUrl, billing.environment) && <SmallAction secondary label="Continue to payment"
-              disabled={billingBusy} onPress={() => {
-                if (trustedCheckout(billing.pending?.checkoutUrl, billing.environment))
-                  void WebBrowser.openBrowserAsync(billing.pending.checkoutUrl);
-              }}/>}
-            <SmallAction label={billingBusy ? 'Checking…' : 'Check payment'} disabled={billingBusy}
-              onPress={() => { if (billing.pending) void verifyBilling(billing.pending.reference); }}/>
-          </>}
+          <Text style={s.cardNote}>Plans cannot be bought or changed in the app.</Text>
         </>}
-        <SmallAction label="Refresh billing status" secondary disabled={billingLoading}
+        <SmallAction label="Refresh" secondary disabled={billingLoading}
           onPress={() => { void refreshBilling(); }}/>
       </KCard>
-      {billing && <KCard>
-        <Text style={s.cardTitle}>Choose your subscription</Text>
-        <Text style={s.cardNote}>Flexible plans for every business size.</Text>
-        {billing.plans.some(plan => !!plan.billingCycle) ? <>
-          <View style={s.cycleRow}>
-            {billingCycles.map(cycle => <Pressable key={cycle.code} accessibilityRole="button"
-              accessibilityState={{ selected: billingCycle === cycle.code }}
-              onPress={() => setBillingCycle(cycle.code)}
-              style={[s.cycleButton, billingCycle === cycle.code && s.cycleSelected]}>
-              <Text style={[s.cycleLabel, billingCycle === cycle.code && s.cycleLabelSelected]}>{cycle.label}</Text>
-            </Pressable>)}
-          </View>
-          {billingCycle !== 'monthly' && <Text style={s.savingsBanner}>
-            Save {billing.plans.find(plan => plan.billingCycle === billingCycle)?.discountPercent ?? 0}% with {billingCycle === 'annual' ? 'annual' : 'quarterly'} billing
-          </Text>}
-          {billing.subscription.status === 'ACTIVE' && <Text style={s.cardNote}>
-            Renewing adds time after your current period. Upgrading to a bigger plan starts at once, with credit for the time you have not used.
-          </Text>}
-          {!!billing.pending && <Text style={s.cardNote}>
-            Choosing a different plan replaces your unpaid invoice.
-          </Text>}
-          {billing.plans.filter(plan => plan.billingCycle === billingCycle).map(plan => <View key={plan.code}
-            style={[s.billingPlan, plan.tier === 'growth' && s.recommendedPlan]}>
-            {plan.tier === 'growth' && <Text style={s.recommendedLabel}>RECOMMENDED</Text>}
-            <Text style={s.planTitle}>{plan.tierName || plan.name}</Text>
-            <Text style={s.planDescription}>{planDescriptions[plan.tier || ''] || ''}</Text>
-            <Text style={s.planPrice}>{naira(plan.amountKobo / 100)}</Text>
-            <Text style={s.planPeriod}>per {billingCycles.find(cycle => cycle.code === billingCycle)?.period} · {plan.durationDays} days</Text>
-            {!!plan.savingsKobo && <Text style={s.planSaving}>Save {naira(plan.savingsKobo / 100)} · {naira((plan.monthlyEquivalentKobo ?? 0) / 100)}/month equivalent</Text>}
-            <View style={s.planLimits}>
-              <Text style={s.planLimit}>{plan.entitlement.maxBranches} {plan.entitlement.maxBranches === 1 ? 'branch' : 'branches'}</Text>
-              <Text style={s.planLimit}>{plan.entitlement.maxStaff} staff members</Text>
-            </View>
-            <Text style={s.planDescription}>{plan.entitlement.ownerIncluded === false ? 'Owner account included at no extra cost' : 'Staff limit includes owner'}</Text>
-            {['Sales & inventory', 'Customer management', 'Reports & analytics', 'Offline sales', 'Digital receipts', 'Gross profit & data export'].map(feature =>
-              <Text key={feature} style={s.planFeature}>✓  {feature}</Text>)}
-            <SmallAction label={(billing.subscription.status === 'ACTIVE' ? 'Renew with ' : 'Choose ') + (plan.tierName || plan.name)}
-              disabled={billingBusy || !billing.configured}
-              onPress={() => { void subscribe(plan.code); }}/>
-          </View>)}
-          <Text style={s.cardNote}>All plans include core features. Staff permissions apply.</Text>
-        </> : <InlineNotice warning text="Subscription plans are currently unavailable."/>}
-      </KCard>}
       <KCard>
         <Text style={s.cardTitle}>Billing history</Text>
         {!billing?.history.length && <Text style={s.cardNote}>No subscription payments recorded.</Text>}
@@ -771,23 +650,6 @@ const s = StyleSheet.create({
   cardTitle: { color: C.title, fontSize: 19, fontWeight: '800', marginBottom: 6 },
   cardNote: { color: C.muted, fontSize: 12, lineHeight: 19, marginBottom: 16 },
   businessName: { fontSize: 17, fontWeight: '800', color: C.title, marginTop: 11, marginBottom: 9 },
-  billingPlan: { gap: 6, borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 16, marginTop: 12 },
-  cycleRow: { flexDirection: 'row', borderRadius: 12, backgroundColor: C.mint, padding: 4, gap: 3, marginBottom: 8 },
-  cycleButton: { flex: 1, paddingVertical: 12, borderRadius: 9, alignItems: 'center' },
-  cycleSelected: { backgroundColor: C.green },
-  cycleLabel: { fontSize: 12, fontWeight: '700', color: C.greenDark },
-  cycleLabelSelected: { color: C.white },
-  savingsBanner: { color: C.greenDark, fontWeight: '700', fontSize: 13, marginVertical: 8, textAlign: 'center' },
-  recommendedPlan: { borderColor: C.green, borderWidth: 2 },
-  recommendedLabel: { color: C.greenDark, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
-  planTitle: { color: C.title, fontSize: 21, fontWeight: '800' },
-  planDescription: { color: C.muted, fontSize: 12, lineHeight: 18 },
-  planPrice: { color: C.greenDark, fontSize: 30, fontWeight: '800', marginTop: 5 },
-  planPeriod: { color: C.muted, fontSize: 12 },
-  planSaving: { color: C.greenDark, fontSize: 12, fontWeight: '700' },
-  planLimits: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, borderTopWidth: 1, borderTopColor: C.border, paddingTop: 12, marginTop: 5 },
-  planLimit: { backgroundColor: C.mint, color: C.greenDark, padding: 8, borderRadius: 8, fontSize: 12, fontWeight: '800' },
-  planFeature: { color: C.text, fontSize: 13, lineHeight: 20 },
   billingDetail: { fontSize: 14, fontWeight: '700', color: C.title, marginVertical: 8 },
   billingHistory: { flexDirection: 'row', alignItems: 'flex-start', gap: 10,
     borderBottomWidth: 1, borderBottomColor: C.border, paddingVertical: 12 },

@@ -41,6 +41,27 @@ The first Android build creates the signing key for `com.kassa.pos` and stores i
 
 Version numbers for store builds are kept by EAS and go up by one on each production build.
 
+## iOS Simulator build
+
+For running the iPhone app without an iPhone (a Mac's iOS Simulator, or a
+browser service that accepts simulator builds):
+
+```sh
+eas build --profile simulator --platform ios
+```
+
+It needs no Apple credentials and produces a `.tar.gz` containing the `.app`.
+It cannot be installed on a real iPhone or sent to TestFlight; use the
+`production` profile for those. The camera and push notifications do not work
+in a simulator.
+
+## Plans are not sold in the app
+
+The app shows a business's current plan and nothing else: no prices, no plan
+list and no way to pay. Plans are bought on the website. Keep it that way;
+both app stores restrict selling digital subscriptions outside their own
+billing.
+
 ## Push notifications (low-stock alerts)
 
 Owners get a phone notification when a product reaches its low-stock level.
