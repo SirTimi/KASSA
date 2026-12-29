@@ -87,8 +87,11 @@ export class PaystackService {
       include: { payments: true, items: true },
     });
     if (!sale) throw new NotFoundException('Sale not found');
+    // Taking payment for a sale is part of selling. (The old combined
+    // permission name is held by no current role, so asking for it locked out
+    // every cashier and manager.)
     await requireBusinessPermission(
-      this.prisma, userId, sale.businessId, 'Manage sales & transactions', sale.branchId,
+      this.prisma, userId, sale.businessId, 'Manage sales', sale.branchId,
     );
     return sale;
   }
@@ -351,7 +354,7 @@ export class PaystackService {
       throw new ForbiddenException('Only the business owner can reconcile payments');
     }
     await requireBusinessPermission(
-      this.prisma, userId, dto.businessId, 'Manage sales & transactions', dto.branchId,
+      this.prisma, userId, dto.businessId, 'View transactions', dto.branchId,
     );
     const payments = await this.prisma.payment.findMany({
       where: {

@@ -41,12 +41,18 @@ The first Android build creates the signing key for `com.kassa.pos` and stores i
 
 Version numbers for store builds are kept by EAS and go up by one on each production build.
 
-## Plans are not sold in the app
+## Plans: sold in the Android app, not in the iPhone app
 
-The app shows a business's current plan and nothing else: no prices, no plan
-list and no way to pay. Plans are bought on the website. Keep it that way;
-both app stores restrict selling digital subscriptions outside their own
-billing.
+On Android an owner can pick a plan under Settings > Subscription & Billing
+and pay on the payment provider's page. On iPhone the same section shows the
+current plan and billing history only: no plan list, no prices, no way to pay
+and no wording that points anywhere to buy. Apple does not allow digital
+subscriptions to be sold in an app outside its own in-app purchase.
+
+The switch is `sellsPlans` (`Platform.OS === 'android'`) in
+`src/app/cashier/settings.tsx` and `src/app/cashier/index.tsx`. Google Play
+has its own billing rules for apps distributed through the Play Store; check
+them before publishing there.
 
 ## Push notifications (low-stock alerts)
 

@@ -3,7 +3,7 @@ import KassaAccessGate from "@/components/KassaAccessGate";
 
 export default function ScanAccessLayout({ children }: { children: ReactNode }) {
   return (
-    <KassaAccessGate permission="Manage sales & transactions" title="Scan Product">
+    <KassaAccessGate permission="Manage sales" title="Scan Product">
       {children}
     </KassaAccessGate>
   );
