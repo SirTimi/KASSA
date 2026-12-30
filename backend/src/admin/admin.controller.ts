@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { IsArray, IsInt, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsString, Max, MaxLength, Min } from 'class-validator';
+import { PAID_TIER_CODES } from '../subscription/plan-catalogue';
+import { MAX_GRANT_DAYS } from './plan-grant';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
 import { AdminService } from './admin.service';
 
@@ -13,6 +15,12 @@ class UpdatePlansDto {
   @IsArray() tiers!: unknown[];
   @IsInt() @Min(0) @Max(90) quarterlyDiscountPercent!: number;
   @IsInt() @Min(0) @Max(90) annualDiscountPercent!: number;
+}
+
+class GrantPlanDto {
+  @IsIn(PAID_TIER_CODES as readonly string[]) tier!: string;
+  @IsInt() @Min(1) @Max(MAX_GRANT_DAYS) days!: number;
+  @IsString() @MaxLength(500) reason!: string;
 }
 
 // Every route here re-checks the administrator's role on the server
@@ -43,5 +51,25 @@ export class AdminController {
   @ApiOperation({ summary: 'The latest admin actions' })
   auditLog(@Req() req: AuthenticatedRequest, @Query('limit') limit?: string) {
     return this.admin.auditLog(req.userId, Number.parseInt(limit ?? '50', 10));
+  }
+
+  @Get('businesses')
+  @ApiOperation({ summary: 'Businesses, newest first; search by business name or owner email' })
+  businesses(@Req() req: AuthenticatedRequest, @Query('search') search?: string, @Query('page') page?: string) {
+    return this.admin.businesses(req.userId, typeof search === 'string' ? search : '', Number.parseInt(page ?? '1', 10));
+  }
+
+  @Get('businesses/:businessId')
+  @ApiOperation({ summary: 'One business: owner, current plan and subscription payments' })
+  business(@Req() req: AuthenticatedRequest, @Param('businessId', new ParseUUIDPipe()) businessId: string) {
+    return this.admin.business(req.userId, businessId);
+  }
+
+  @Post('businesses/:businessId/grant-plan')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @ApiOperation({ summary: 'Finance and super admins: give a plan or extra time without a payment, with a reason' })
+  grantPlan(@Req() req: AuthenticatedRequest, @Param('businessId', new ParseUUIDPipe()) businessId: string, @Body() body: GrantPlanDto) {
+    return this.admin.grantPlan(req.userId, businessId, body);
   }
 }

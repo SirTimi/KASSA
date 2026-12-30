@@ -5,14 +5,22 @@ type Context = { params: Promise<{ segments: string[] }> };
 
 // The admin panel's requests. Only the listed routes are passed on, and the
 // API checks the administrator's role itself on every one of them.
-function resolvePath(segments: string[], method: "GET" | "PATCH"): string | null {
-  if (segments.length !== 1) return null;
-  if (method === "GET" && ["me", "plans", "audit-log"].includes(segments[0])) return segments[0];
-  if (method === "PATCH" && segments[0] === "plans") return "plans";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+type Method = "GET" | "PATCH" | "POST";
+
+function resolvePath(segments: string[], method: Method): string | null {
+  if (segments.length === 1) {
+    if (method === "GET" && ["me", "plans", "audit-log", "businesses"].includes(segments[0])) return segments[0];
+    if (method === "PATCH" && segments[0] === "plans") return "plans";
+    return null;
+  }
+  if (segments[0] !== "businesses" || !UUID.test(segments[1])) return null;
+  if (method === "GET" && segments.length === 2) return `businesses/${segments[1]}`;
+  if (method === "POST" && segments.length === 3 && segments[2] === "grant-plan") return `businesses/${segments[1]}/grant-plan`;
   return null;
 }
 
-async function handler(request: NextRequest, context: Context, method: "GET" | "PATCH") {
+async function handler(request: NextRequest, context: Context, method: Method) {
   const token = sessionToken(request);
   if (!token) return unauthorized();
   const { segments } = await context.params;
@@ -35,3 +43,4 @@ async function handler(request: NextRequest, context: Context, method: "GET" | "
 
 export function GET(request: NextRequest, context: Context) { return handler(request, context, "GET"); }
 export function PATCH(request: NextRequest, context: Context) { return handler(request, context, "PATCH"); }
+export function POST(request: NextRequest, context: Context) { return handler(request, context, "POST"); }

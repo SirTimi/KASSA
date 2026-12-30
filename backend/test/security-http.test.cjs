@@ -1686,3 +1686,87 @@ test('public price list: readable without signing in and holds nothing about any
   assert.deepEqual(Object.keys(list.tiers[0]).sort(), ['code', 'features', 'maxBranches', 'maxStaff', 'monthlyKobo', 'name', 'ownerIncluded']);
   assert.equal(list.free.monthlyKobo, 0);
 });
+
+test('admin panel: businesses can be found, and a plan is granted or extended by hand without cutting short what a business has', async () => {
+  const { hash } = require('bcryptjs');
+  const admin = async (name, role) => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4), adminRole: role, isPlatformAdmin: true } });
+    return tokenFor(user.id);
+  };
+  const support = await admin('grant-support', 'SUPPORT'), finance = await admin('grant-finance', 'FINANCE');
+  const owner = await ownerAToken();
+  const grant = (token, businessId, body, status = 200) => expectStatus('/admin/businesses/' + businessId + '/grant-plan', { method: 'POST', token, body }, status);
+  const DAY = 86400000;
+
+  // A fresh business so nothing from other tests is running on it.
+  // Made directly: sign-up is limited to five a minute and the fixtures have used them.
+  const freshUser = await prisma.user.create({ data: { email: 'grant-owner-' + suffix + '@example.com', fullName: 'Grant Owner', passwordHash: await hash(password, 4) } });
+  const fresh = { accessToken: await tokenFor(freshUser.id) };
+  const shop = await post('/businesses/onboarding', fresh.accessToken, { businessName: 'Grant Shop ' + suffix, branches: [{ name: 'Main' }] });
+
+  // Finding businesses: admins only, by name or owner email, and nothing about sales or customers.
+  await get('/admin/businesses', null, 401);
+  await get('/admin/businesses', owner, 403);
+  await get('/admin/businesses/' + shop.id, owner, 403);
+  const byName = await get('/admin/businesses?search=' + encodeURIComponent('grant shop ' + suffix), support);
+  assert.equal(byName.total, 1);
+  assert.deepEqual([byName.businesses[0].id, byName.businesses[0].owner.email, byName.businesses[0].plan, byName.businesses[0].branches, byName.businesses[0].people],
+    [shop.id, 'grant-owner-' + suffix + '@example.com', null, 1, 1]);
+  assert.deepEqual(Object.keys(byName.businesses[0]).sort(), ['branches', 'createdAt', 'id', 'name', 'owner', 'people', 'plan']);
+  const byEmail = await get('/admin/businesses?search=' + encodeURIComponent('GRANT-OWNER-' + suffix), support);
+  assert.deepEqual(byEmail.businesses.map(item => item.id), [shop.id]);
+  assert.equal((await get('/admin/businesses?search=' + encodeURIComponent('no-such-business-' + suffix), support)).total, 0);
+  const firstPage = await get('/admin/businesses', support);
+  assert.ok(firstPage.total >= 3 && firstPage.businesses.length <= 25 && firstPage.pageSize === 25);
+  await get('/admin/businesses/' + randomUUID(), support, 404);
+  await get('/admin/businesses/not-a-uuid', support, 400);
+  const detail = await get('/admin/businesses/' + shop.id, support);
+  assert.deepEqual([detail.entitlement.tier, detail.planName, detail.canGrant, detail.payments.length], ['free', 'Free', false, 0]);
+  assert.equal((await get('/admin/businesses/' + shop.id, finance)).canGrant, true);
+
+  // Who may grant, and what a grant needs
+  await grant(support, shop.id, { tier: 'growth', days: 30, reason: 'Support cannot grant' }, 403);
+  await grant(owner, shop.id, { tier: 'growth', days: 30, reason: 'Owners cannot grant' }, 403);
+  await grant(fresh.accessToken, shop.id, { tier: 'growth', days: 30, reason: 'Not even to themselves' }, 403);
+  await grant(finance, shop.id, { tier: 'growth', days: 30, reason: 'no' }, 400);
+  await grant(finance, shop.id, { tier: 'free', days: 30, reason: 'Free is not a grant' }, 400);
+  await grant(finance, shop.id, { tier: 'growth', days: 0, reason: 'Zero days' }, 400);
+  await grant(finance, shop.id, { tier: 'growth', days: 367, reason: 'Too long' }, 400);
+  await grant(finance, shop.id, { tier: 'growth', days: 30, reason: 'Extra field', amountKobo: 1 }, 400);
+  await grant(finance, randomUUID(), { tier: 'growth', days: 30, reason: 'No such business' }, 404);
+  assert.equal(await prisma.subscriptionCharge.count({ where: { businessId: shop.id } }), 0, 'refused grants leave nothing behind');
+
+  // A grant to a business on the free plan starts now.
+  const before = Date.now();
+  const first = await grant(finance, shop.id, { tier: 'growth', days: 30, reason: 'Goodwill after the outage' });
+  assert.equal(first.extended, false);
+  assert.match(first.summary, /^Granted Growth for 30 days to Grant Shop /);
+  assert.ok(Math.abs(Date.parse(first.periodStart) - before) < 60000 && Date.parse(first.periodEnd) - Date.parse(first.periodStart) === 30 * DAY);
+  const growth = (await get('/admin/plans', support)).tiers.find(tier => tier.code === 'growth');
+  const billing = await get('/billing/status?businessId=' + shop.id, fresh.accessToken);
+  assert.deepEqual([billing.subscription.status, billing.subscription.planName, billing.entitlement.tier, billing.entitlement.maxStaff],
+    ['ACTIVE', 'Growth · Granted by KASSA', 'growth', growth.maxStaff]);
+  assert.equal(billing.history[0].amountKobo, 0);
+
+  // The same plan again is added after the current period: an extension.
+  const second = await grant(finance, shop.id, { tier: 'growth', days: 10, reason: 'Ten more days agreed by phone' });
+  assert.equal(second.extended, true);
+  assert.deepEqual([second.periodStart, Date.parse(second.periodEnd) - Date.parse(second.periodStart)], [first.periodEnd, 10 * DAY]);
+  assert.match(second.summary, /^Extended Growth by 10 days to Grant Shop /);
+
+  // A different plan is refused in plain words, and changes nothing.
+  for (const tier of ['starter', 'business']) {
+    const refused = await grant(finance, shop.id, { tier, days: 30, reason: 'Different plan while one is running' }, 409);
+    assert.match(String(refused.message), /different plan running until \d{1,2} \w{3} \d{4}\./);
+  }
+  const after = await get('/admin/businesses/' + shop.id, finance);
+  assert.deepEqual(after.payments.map(item => [item.grantedByAdmin, item.amountKobo, item.status, item.durationDays]), [[true, 0, 'SUCCEEDED', 10], [true, 0, 'SUCCEEDED', 30]]);
+  assert.deepEqual([after.entitlement.tier, after.planName], ['growth', 'Growth']);
+  assert.deepEqual([after.entitlement.expiresAt, after.coveredUntil], [first.periodEnd, second.periodEnd]);
+  assert.equal((await get('/admin/businesses?search=' + encodeURIComponent('grant shop ' + suffix), support)).businesses[0].plan.planName, 'Growth · Granted by KASSA');
+
+  // Both grants are in the admin log with who and why.
+  const entries = await prisma.adminAuditLog.findMany({ where: { action: 'subscription.grant', targetId: shop.id }, orderBy: { createdAt: 'asc' } });
+  assert.deepEqual(entries.map(entry => entry.reason), ['Goodwill after the outage', 'Ten more days agreed by phone']);
+  assert.ok(entries.every(entry => /^grant-finance-/.test(entry.adminEmail) && entry.after.tier === 'growth'));
+});

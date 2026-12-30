@@ -67,6 +67,8 @@ The admin panel is at /admin on the website, for KASSA's own team. Administrator
 - First super admin: set `KASSA_BOOTSTRAP_ADMIN_EMAIL` on kassa-api to the email of an existing account. On the next start, if no super admin exists, that account becomes one. The setting does nothing afterwards.
 - Plans & pricing: plan names, monthly prices, branch and staff limits, features and the quarterly and annual discounts are stored in the database (`SubscriptionPlanTier`, `BillingSetting`) and edited at /admin/plans. The website, the app and checkout all read the same values.
 - A change applies to purchases and renewals made after it. Each payment stores the limits and features it bought (`SubscriptionCharge.entitlement`), so a business keeps them until that period ends.
+- Businesses (/admin/businesses): search by business name or owner email; a business page shows its owner, current plan and subscription payments. It shows no sales, stock or customer records.
+- Manual plans: Finance and super admins can give a business a plan, or more days on the plan it has, without a payment. It is stored as a zero-amount `SubscriptionCharge` with provider `ADMIN`. A grant never cuts short a plan that is running: the same plan is extended, a different plan is refused until the current one ends.
 - Every change needs a reason and is written to `AdminAuditLog` (who, what, before and after), shown at /admin/log.
 
 Never commit .env files, database URLs, JWT secrets, payment API keys or signing keys.
