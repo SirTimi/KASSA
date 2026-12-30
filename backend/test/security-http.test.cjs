@@ -1542,3 +1542,147 @@ test('rate limits: signed-in routes count per person, public routes still count 
   assert.equal(guesses.includes(429), true, 'sign-in attempts are cut off for the address: ' + guesses.join(','));
   assert.equal(guesses.slice(-1)[0], 429);
 });
+
+test('admin panel: roles are enforced, plan changes need a reason, are logged, and never alter what a business already paid for', async () => {
+  const { hash } = require('bcryptjs');
+  const admin = async (name, role) => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4),
+      ...(role ? { adminRole: role, isPlatformAdmin: true } : {}) } });
+    return tokenFor(user.id);
+  };
+  const support = await admin('admin-support', 'SUPPORT'), finance = await admin('admin-finance', 'FINANCE'), nobody = await admin('not-an-admin', null);
+  const owner = await ownerAToken();
+  const put = (token, body, status = 200) => expectStatus('/admin/plans', { method: 'PATCH', token, body }, status);
+
+  // Who may see and change what
+  await get('/admin/me', null, 401);
+  for (const token of [nobody, owner]) {
+    await get('/admin/me', token, 403); await get('/admin/plans', token, 403); await get('/admin/audit-log', token, 403);
+  }
+  assert.deepEqual((await get('/admin/me', support)).role, 'SUPPORT');
+  const seen = await get('/admin/plans', support);
+  assert.equal(seen.canChange, false);
+  assert.deepEqual(seen.tiers.map(tier => tier.code), ['free', 'starter', 'growth', 'business', 'enterprise']);
+  assert.equal(seen.plans.length, 12);
+
+  const original = await get('/admin/plans', finance);
+  assert.equal(original.canChange, true);
+  const edit = (base, change) => ({ version: base.version, reason: 'Security test change', quarterlyDiscountPercent: base.quarterlyDiscountPercent,
+    annualDiscountPercent: base.annualDiscountPercent, tiers: JSON.parse(JSON.stringify(base.tiers)), ...change });
+  const withTier = (base, code, values) => { const body = edit(base, {}); Object.assign(body.tiers.find(tier => tier.code === code), values); return body; };
+  const restore = async () => {
+    const now = await get('/admin/plans', finance);
+    const back = { ...edit(now, { quarterlyDiscountPercent: original.quarterlyDiscountPercent, annualDiscountPercent: original.annualDiscountPercent }), tiers: original.tiers, reason: 'Security test: restore' };
+    const result = await request('/admin/plans', { method: 'PATCH', token: finance, body: back });
+    assert.ok(result.status === 200 || (result.status === 400 && /Nothing was changed/.test(result.data.message)), 'restore failed: ' + JSON.stringify(result.data));
+  };
+
+  try {
+    // A support admin can look but not change; outsiders cannot change either.
+    await put(support, withTier(original, 'starter', { monthlyKobo: 250000 }), 403);
+    await put(owner, withTier(original, 'starter', { monthlyKobo: 250000 }), 403);
+
+    // Rules, each answered in plain words
+    const refused = async (body, pattern) => { const result = await put(finance, body, 400); assert.match(String(result.message), pattern); };
+    await refused({ ...withTier(original, 'starter', { monthlyKobo: 250000 }), reason: 'no' }, /Give a reason/);
+    await refused(withTier(original, 'starter', { monthlyKobo: 250050 }), /whole number of naira/);
+    await refused(withTier(original, 'starter', { monthlyKobo: 5 }), /monthly price must be between/);
+    await refused(withTier(original, 'growth', { monthlyKobo: original.tiers.find(tier => tier.code === 'starter').monthlyKobo }), /must cost more than/);
+    await refused(withTier(original, 'free', { monthlyKobo: 100000 }), /free plan cannot have a price/);
+    await refused(withTier(original, 'business', { maxStaff: 0 }), /staff must be a whole number/);
+    await refused(edit(original, {}), /Nothing was changed/);
+    await put(finance, edit(original, { quarterlyDiscountPercent: 95 }), 400);
+
+    // A business has already paid for Growth on today's terms.
+    const growth = original.tiers.find(tier => tier.code === 'growth');
+    const bought = { maxBranches: growth.maxBranches, maxStaff: growth.maxStaff, ownerIncluded: growth.ownerIncluded, features: growth.features };
+    await prisma.subscriptionCharge.create({ data: {
+      businessId: businessA.id, planCode: 'growth_quarterly', planName: 'Growth · Quarterly', durationDays: 90, amountKobo: 1350000,
+      reference: 'KSB-' + randomUUID(), status: 'SUCCEEDED', gatewayDomain: 'test', gatewayProvider: 'MONNIFY', entitlement: bought,
+      confirmedAt: new Date(), periodStart: new Date(Date.now() - 86400000), periodEnd: new Date(Date.now() + 80 * 86400000),
+    } });
+
+    // The change: Starter up to 2,500 naira, quarterly discount down to 5%, Growth cut to 1 branch and 4 staff without data export.
+    const body = withTier(original, 'starter', { monthlyKobo: 250000 });
+    Object.assign(body.tiers.find(tier => tier.code === 'growth'), { maxBranches: 1, maxStaff: 4, features: { ...growth.features, dataExport: false } });
+    body.quarterlyDiscountPercent = 5;
+    body.reason = 'January price review';
+    const changed = await put(finance, body);
+    assert.equal(changed.changes.some(line => /Starter price ₦2,000 to ₦2,500 a month/.test(line)), true, changed.changes.join(' | '));
+    assert.equal(changed.changes.some(line => /Quarterly discount 10% to 5%/.test(line)), true);
+    assert.equal(changed.changes.some(line => /Growth no longer includes data export/.test(line)), true);
+    assert.deepEqual(changed.plans.filter(plan => plan.tier === 'starter').map(plan => plan.amountKobo), [250000, 712500, 2400000]);
+
+    // Saving from the old page is refused rather than silently overwriting.
+    assert.match(String((await put(finance, withTier(original, 'starter', { monthlyKobo: 300000 }), 409)).message), /changed by someone else/);
+
+    // Businesses now see the new prices on sale...
+    const billing = await get('/billing/status?businessId=' + businessA.id, owner);
+    assert.equal(billing.plans.find(plan => plan.code === 'starter_monthly').amountKobo, 250000);
+    assert.equal(billing.plans.find(plan => plan.code === 'starter_quarterly').amountKobo, 712500);
+    assert.equal(billing.plans.find(plan => plan.code === 'growth_monthly').entitlement.maxStaff, 4);
+    // ...but the business that already paid for Growth keeps what it bought.
+    assert.deepEqual([billing.entitlement.tier, billing.entitlement.maxBranches, billing.entitlement.maxStaff, billing.entitlement.features.dataExport],
+      ['growth', growth.maxBranches, growth.maxStaff, true]);
+
+    // The change is in the admin log with who, what and why.
+    const log = await get('/admin/audit-log?limit=5', support);
+    const entry = log.find(item => item.action === 'plans.update' && item.reason === 'January price review');
+    assert.ok(entry, 'the plan change is logged');
+    assert.match(entry.adminEmail, /^admin-finance-/);
+    assert.match(entry.summary, /Starter price ₦2,000 to ₦2,500 a month/);
+    const stored = await prisma.adminAuditLog.findUnique({ where: { id: entry.id } });
+    assert.equal(stored.before.tiers.find(tier => tier.code === 'starter').monthlyKobo, 200000);
+    assert.equal(stored.after.tiers.find(tier => tier.code === 'starter').monthlyKobo, 250000);
+  } finally {
+    await restore();
+    await prisma.subscriptionCharge.deleteMany({ where: { businessId: businessA.id, planCode: 'growth_quarterly', gatewayDomain: 'test' } });
+  }
+  assert.equal((await get('/admin/plans', finance)).tiers.find(tier => tier.code === 'starter').monthlyKobo, 200000);
+});
+
+test('admin panel: the first super admin is appointed once from KASSA_BOOTSTRAP_ADMIN_EMAIL, and only when there is none', async () => {
+  const { AdminService } = require('../src/admin/admin.service');
+  const service = app.get(AdminService);
+  const supers = () => prisma.user.findMany({ where: { adminRole: 'SUPER' }, select: { id: true } });
+  const setAside = await supers();   // any left by other runs; put back at the end
+  const kept = process.env.KASSA_BOOTSTRAP_ADMIN_EMAIL;
+  try {
+    await prisma.user.updateMany({ where: { id: { in: setAside.map(user => user.id) } }, data: { adminRole: 'FINANCE' } });
+
+    delete process.env.KASSA_BOOTSTRAP_ADMIN_EMAIL;
+    await service.onModuleInit();
+    assert.equal((await supers()).length, 0, 'nothing happens without the setting');
+
+    process.env.KASSA_BOOTSTRAP_ADMIN_EMAIL = 'nobody-' + suffix + '@example.com';
+    await service.onModuleInit();
+    assert.equal((await supers()).length, 0, 'an unknown email appoints nobody and creates no account');
+    assert.equal(await prisma.user.count({ where: { email: 'nobody-' + suffix + '@example.com' } }), 0);
+
+    process.env.KASSA_BOOTSTRAP_ADMIN_EMAIL = '  ' + b.user.email.toUpperCase() + ' ';
+    await service.onModuleInit();
+    assert.deepEqual((await supers()).map(user => user.id), [b.user.id]);
+    assert.equal((await prisma.user.findUnique({ where: { id: b.user.id } })).isPlatformAdmin, true);
+    assert.equal((await get('/admin/me', b.accessToken)).role, 'SUPER');
+    assert.equal(await prisma.adminAuditLog.count({ where: { action: 'admins.bootstrap', targetId: b.user.id } }), 1);
+
+    // Once a super admin exists the setting does nothing, whoever it names.
+    process.env.KASSA_BOOTSTRAP_ADMIN_EMAIL = a.user.email;
+    await service.onModuleInit();
+    assert.deepEqual((await supers()).map(user => user.id), [b.user.id]);
+    assert.equal(await prisma.adminAuditLog.count({ where: { action: 'admins.bootstrap', targetId: { in: [a.user.id, b.user.id] } } }), 1);
+  } finally {
+    if (kept === undefined) delete process.env.KASSA_BOOTSTRAP_ADMIN_EMAIL; else process.env.KASSA_BOOTSTRAP_ADMIN_EMAIL = kept;
+    await prisma.user.update({ where: { id: b.user.id }, data: { adminRole: null, isPlatformAdmin: false } });
+    await prisma.user.updateMany({ where: { id: { in: setAside.map(user => user.id) } }, data: { adminRole: 'SUPER' } });
+  }
+});
+
+test('public price list: readable without signing in and holds nothing about any business', async () => {
+  const list = await get('/public/plans', null);
+  assert.deepEqual(Object.keys(list).sort(), ['cycles', 'free', 'tiers']);
+  assert.deepEqual(list.tiers.map(tier => tier.code), ['starter', 'growth', 'business', 'enterprise']);
+  assert.deepEqual(list.cycles.map(cycle => [cycle.code, cycle.months, cycle.durationDays]), [['monthly', 1, 30], ['quarterly', 3, 90], ['annual', 12, 365]]);
+  assert.deepEqual(Object.keys(list.tiers[0]).sort(), ['code', 'features', 'maxBranches', 'maxStaff', 'monthlyKobo', 'name', 'ownerIncluded']);
+  assert.equal(list.free.monthlyKobo, 0);
+});

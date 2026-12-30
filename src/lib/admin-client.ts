@@ -1,0 +1,49 @@
+// Browser-side calls for the KASSA admin panel. Money is in kobo.
+import { kassaSend } from "@/lib/kassa-client";
+
+export type AdminRole = "SUPPORT" | "FINANCE" | "SUPER";
+export type AdminMe = { email: string; fullName: string; role: AdminRole; canChangePlans: boolean };
+export type PlanFeature = "customers" | "reports" | "grossProfit" | "dataExport";
+export const PLAN_FEATURES: { key: PlanFeature; label: string }[] = [
+  { key: "customers", label: "Customers" }, { key: "reports", label: "Reports" },
+  { key: "grossProfit", label: "Gross profit" }, { key: "dataExport", label: "Data export" },
+];
+export type AdminTier = {
+  code: "free" | "starter" | "growth" | "business" | "enterprise"; name: string; monthlyKobo: number;
+  maxBranches: number; maxStaff: number; ownerIncluded: boolean; features: Record<PlanFeature, boolean>;
+};
+export type AdminPlan = { code: string; tier: string; tierName: string; billingCycle: "monthly" | "quarterly" | "annual"; amountKobo: number; discountPercent: number };
+export type AdminPlans = {
+  version: string; tiers: AdminTier[]; quarterlyDiscountPercent: number; annualDiscountPercent: number;
+  plans: AdminPlan[]; canChange: boolean;
+};
+export type AdminLogEntry = { id: string; adminEmail: string; action: string; summary: string; reason: string | null; createdAt: string };
+
+export class AdminAccessError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+async function adminGet<T>(path: string): Promise<T> {
+  let response: Response;
+  try { response = await fetch("/api/admin/" + path, { cache: "no-store", credentials: "same-origin" }); }
+  catch { throw new Error("Cannot connect to KASSA. Check your internet connection."); }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = body && typeof body === "object" && "message" in body ? (body as { message: unknown }).message : null;
+    throw new AdminAccessError(typeof message === "string" ? message : "The admin panel could not be loaded.", response.status);
+  }
+  return body as T;
+}
+
+export const adminMe = () => adminGet<AdminMe>("me");
+export const adminPlans = () => adminGet<AdminPlans>("plans");
+export const adminLog = () => adminGet<AdminLogEntry[]>("audit-log?limit=100");
+export function saveAdminPlans(payload: Pick<AdminPlans, "version" | "tiers" | "quarterlyDiscountPercent" | "annualDiscountPercent"> & { reason: string }) {
+  return kassaSend<AdminPlans & { changes: string[] }>("PATCH", "/api/admin/plans", payload);
+}
+
+export const naira = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 });
+/** The price a business pays for a plan and period under the given settings. Mirrors the server's sum. */
+export function planPriceKobo(monthlyKobo: number, months: number, discountPercent: number): number {
+  return monthlyKobo * months * (100 - discountPercent) / 100;
+}

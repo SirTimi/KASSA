@@ -1,12 +1,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  SUBSCRIPTION_PLANS, SUBSCRIPTION_ENTITLEMENTS, businessEntitlement, tierForPlan,
+  businessEntitlement, entitlementFor, tierForPlan, tierRank,
   requireSubscriptionFeature, requireSubscriptionCapacity, capacityTransaction,
 } = require('../src/subscription/subscription-access');
+const {
+  DEFAULT_TIERS, DEFAULT_DISCOUNTS, buildCatalogue, entitlementOf, forgetCatalogue, loadCatalogue, readEntitlement,
+} = require('../src/subscription/plan-catalogue');
 
-test('approved catalog has twelve unique plans with exact prices in kobo and durations', () => {
-  assert.equal(new Set(SUBSCRIPTION_PLANS.map(p => p.code)).size, 12);
+const launch = buildCatalogue(DEFAULT_TIERS, DEFAULT_DISCOUNTS);
+const tierRow = tier => ({ code: tier.code, name: tier.name, monthlyKobo: tier.monthlyKobo, maxBranches: tier.maxBranches,
+  maxStaff: tier.maxStaff, ownerIncluded: tier.ownerIncluded, ...tier.features });
+/** A database double holding the given plan values. */
+const planStore = (tiers, discounts, charge = null) => ({
+  subscriptionPlanTier: { findMany: async () => tiers.map(tierRow) },
+  billingSetting: { findUnique: async () => discounts },
+  subscriptionCharge: { findFirst: async () => charge },
+});
+
+test('the launch catalogue has twelve unique plans with exact prices in kobo and durations', () => {
+  assert.equal(new Set(launch.plans.map(p => p.code)).size, 12);
   const prices = {
     starter: [200000, 540000, 1920000],
     growth: [500000, 1350000, 4800000],
@@ -14,26 +27,71 @@ test('approved catalog has twelve unique plans with exact prices in kobo and dur
     enterprise: [1800000, 4860000, 17280000],
   };
   for (const [tier, amounts] of Object.entries(prices)) {
-    const plans = SUBSCRIPTION_PLANS.filter(p => p.tier === tier);
+    const plans = launch.plans.filter(p => p.tier === tier);
     assert.deepEqual(plans.map(p => p.amountKobo), amounts);
     assert.deepEqual(plans.map(p => p.durationDays), [30, 90, 365]);
     assert.deepEqual(plans.map(p => p.discountPercent), [0, 10, 20]);
     for (const p of plans) assert.equal(tierForPlan(p.code), tier);
   }
+  assert.deepEqual(['starter_monthly', 'growth_annual', 'enterprise_quarterly', 'annual', 'nonsense'].map(tierRank), [1, 2, 4, 0, 0]);
 });
 
-test('paid capacity and all core premium features depend on tier, not billing cycle', () => {
+test('paid capacity and all core premium features depend on tier, not billing cycle', async () => {
   const limits = { starter: [1, 3], growth: [2, 10], business: [5, 25], enterprise: [10, 50] };
+  const bare = { subscriptionCharge: { findFirst: async () => null } };
   for (const [tier, expected] of Object.entries(limits)) {
-    const e = SUBSCRIPTION_ENTITLEMENTS[tier];
+    const e = await entitlementFor(bare, tier);
     assert.deepEqual([e.maxBranches, e.maxStaff], expected);
     assert.equal(e.ownerIncluded, false);
     assert.equal(Object.values(e.features).every(Boolean), true);
   }
-  assert.equal(SUBSCRIPTION_ENTITLEMENTS.free.maxStaff, 1);
-  assert.equal(SUBSCRIPTION_ENTITLEMENTS.monthly.ownerIncluded, true);
-  assert.equal(SUBSCRIPTION_ENTITLEMENTS.quarterly.features.grossProfit, false);
-  assert.equal(SUBSCRIPTION_ENTITLEMENTS.annual.maxStaff, 50);
+  assert.equal((await entitlementFor(bare, 'free')).maxStaff, 1);
+  assert.equal((await entitlementFor(bare, 'monthly')).ownerIncluded, true);
+  assert.equal((await entitlementFor(bare, 'quarterly')).features.grossProfit, false);
+  assert.equal((await entitlementFor(bare, 'annual')).maxStaff, 50);
+});
+
+test('prices and discounts set by an admin produce the plans on sale', async () => {
+  forgetCatalogue();
+  const tiers = DEFAULT_TIERS.map(tier => tier.code === 'starter' ? { ...tier, monthlyKobo: 250000, maxStaff: 5 } : tier);
+  const catalogue = await loadCatalogue(planStore(tiers, { quarterlyDiscountPercent: 5, annualDiscountPercent: 25 }));
+  const starter = catalogue.plans.filter(plan => plan.tier === 'starter');
+  assert.deepEqual(starter.map(plan => plan.amountKobo), [250000, 712500, 2250000]);      // 2,500 / 7,125 / 22,500 naira
+  assert.deepEqual(starter.map(plan => plan.discountPercent), [0, 5, 25]);
+  assert.deepEqual(starter.map(plan => plan.savingsKobo), [0, 37500, 750000]);
+  assert.equal(catalogue.tiers.find(tier => tier.code === 'starter').maxStaff, 5);
+  // Untouched tiers keep their price; only the discount moved.
+  assert.deepEqual(catalogue.plans.filter(plan => plan.tier === 'growth').map(plan => plan.amountKobo), [500000, 1425000, 4500000]);
+  forgetCatalogue();
+});
+
+test('a business keeps what it paid for when the plan is changed afterwards', async () => {
+  forgetCatalogue();
+  const bought = entitlementOf(DEFAULT_TIERS.find(tier => tier.code === 'growth'));       // 2 branches, 10 staff, all features
+  // Since the purchase an admin cut Growth to 1 branch and 4 staff and removed data export.
+  const cut = DEFAULT_TIERS.map(tier => tier.code === 'growth'
+    ? { ...tier, maxBranches: 1, maxStaff: 4, features: { ...tier.features, dataExport: false } } : tier);
+  const paid = { planCode: 'growth_quarterly', periodEnd: new Date(Date.now() + 86400000), entitlement: bought };
+  const mine = await businessEntitlement(planStore(cut, DEFAULT_DISCOUNTS, paid), 'business');
+  assert.deepEqual([mine.tier, mine.maxBranches, mine.maxStaff, mine.features.dataExport], ['growth', 2, 10, true]);
+  // Someone buying Growth today gets the new values.
+  forgetCatalogue();
+  const today = await entitlementFor(planStore(cut, DEFAULT_DISCOUNTS), 'growth');
+  assert.deepEqual([today.maxBranches, today.maxStaff, today.features.dataExport], [1, 4, false]);
+  // The free plan is never bought, so it follows the current values at once.
+  forgetCatalogue();
+  const roomier = DEFAULT_TIERS.map(tier => tier.code === 'free' ? { ...tier, maxStaff: 2 } : tier);
+  assert.equal((await businessEntitlement(planStore(roomier, DEFAULT_DISCOUNTS, null), 'business')).maxStaff, 2);
+  forgetCatalogue();
+});
+
+test('a damaged stored entitlement is ignored rather than trusted', () => {
+  assert.equal(readEntitlement(null), null);
+  assert.equal(readEntitlement({ maxBranches: 5 }), null);
+  assert.equal(readEntitlement({ maxBranches: -1, maxStaff: 3, ownerIncluded: false, features: { customers: true, reports: true, grossProfit: true, dataExport: true } }), null);
+  assert.equal(readEntitlement({ maxBranches: 2, maxStaff: 3, ownerIncluded: false, features: { customers: true } }), null);
+  const good = { maxBranches: 2, maxStaff: 3, ownerIncluded: false, features: { customers: true, reports: false, grossProfit: true, dataExport: false }, extra: 'ignored' };
+  assert.deepEqual(readEntitlement(good), { maxBranches: 2, maxStaff: 3, ownerIncluded: false, features: { customers: true, reports: false, grossProfit: true, dataExport: false } });
 });
 
 test('expired or missing charges get the free tier; current paid tier is respected', async () => {

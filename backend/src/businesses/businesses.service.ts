@@ -2,7 +2,8 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { PrismaService } from '../prisma/prisma.service';
 import { requireBusinessPermission } from '../business-access';
 import { DEFAULT_STAFF_ROLES } from '../staff-branches/default-staff-roles';
-import { PAID_PLAN_CODES, entitlementDomain, featureGatesEnabled, SUBSCRIPTION_ENTITLEMENTS } from '../subscription/subscription-access';
+import { PAID_PLAN_CODES, entitlementDomain, featureGatesEnabled } from '../subscription/subscription-access';
+import { loadCatalogue } from '../subscription/plan-catalogue';
 import { cleanReferralCode, newReferralCode } from './referrals';
 import { OnboardingDto } from './dto/onboarding.dto';
 import { UpdateBusinessSettingsDto } from './dto/update-business-settings.dto';
@@ -242,7 +243,7 @@ export class BusinessesService {
   async onboard(userId: string, dto: OnboardingDto) {
     // New businesses start on the no-subscription tier; they can add branches
     // after upgrading. Existing business branches are never removed.
-    if (featureGatesEnabled() && dto.branches.length > SUBSCRIPTION_ENTITLEMENTS.free.maxBranches) {
+    if (featureGatesEnabled() && dto.branches.length > (await loadCatalogue(this.prisma)).free.maxBranches) {
       throw new BadRequestException('Start with one branch, then upgrade your KASSA subscription to add more.');
     }
     const branchNames = dto.branches.map((branch) => branch.name.trim().toLowerCase());

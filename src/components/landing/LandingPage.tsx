@@ -8,6 +8,7 @@ import {
   Menu, Package, ShoppingCart, Store, Users, Wallet, WifiOff, X,
 } from "lucide-react";
 import Logo from "@/components/logo";
+import type { PublicFeature, PublicPricing } from "@/lib/public-plans";
 import styles from "./landing.module.css";
 
 const navigation = [
@@ -41,29 +42,32 @@ const features = [
   { name: "Offline selling", icon: WifiOff, headline: "Keep selling, even offline.", description: "Record cash sales on a prepared device when your connection drops. KASSA retries synchronisation when you're back online.", points: ["Save cash sales on your device", "Review stock or price conflicts before syncing"] },
 ];
 
-const plans = [
-  { name: "Starter", amount: 2000, branches: 1, staff: 3, description: "For one shop and a small team." },
-  { name: "Growth", amount: 5000, branches: 2, staff: 10, description: "For a business adding a location." },
-  { name: "Business", amount: 10000, branches: 5, staff: 25, description: "For established retail operations." },
-  { name: "Enterprise", amount: 18000, branches: 10, staff: 50, description: "For larger, multi-location teams." },
+// What each plan is for. Names, prices, limits and features come from the API
+// (set in the admin panel), so nothing below can drift from what is charged.
+const planDescriptions: Record<string, string> = {
+  starter: "For one shop and a small team.",
+  growth: "For a growing business.",
+  business: "For established retail operations.",
+  enterprise: "For larger, multi-location teams.",
+};
+const featureLines: { key: PublicFeature; label: string }[] = [
+  { key: "customers", label: "Customer management" },
+  { key: "reports", label: "Reports" },
+  { key: "grossProfit", label: "Gross-profit overview" },
+  { key: "dataExport", label: "Business data export" },
 ];
-
-const cycles = [
-  { label: "Monthly", period: "30 days", months: 1, discount: 0 },
-  { label: "Quarterly", period: "90 days", months: 3, discount: 10 },
-  { label: "Annually", period: "365 days", months: 12, discount: 20 },
-];
+const count = (n: number, one: string, many: string) => n + " " + (n === 1 ? one : many);
 
 const questions = [
   ["What is KASSA?", "KASSA is a business management platform for retailers. It brings sales, inventory, expenses, customer records, staff and reporting into one workspace."],
   ["Does KASSA receive my customers' payments?", "No. Customers pay your business directly, whether by cash, bank transfer or your own POS terminal. Your staff confirm the payment in KASSA. KASSA does not hold merchant funds or independently verify bank transfers."],
   ["Can I sell without internet access?", "Yes, for cash sales on a device that has been prepared online with a fresh catalogue. Saved sales are uploaded when you reconnect. Some stock or price conflicts may need review."],
-  ["Can I manage more than one branch?", "Yes. The paid plans support between one and ten branches, depending on the tier. Staff permissions and branch assignments help control access."],
-  ["How do subscriptions work?", "The listed plans are priced in naira, with monthly, quarterly and annual terms. Renewals are manual. Online subscription billing is being prepared for activation."],
+  ["Can I manage more than one branch?", "Yes. The number of branches depends on the plan you choose; the current limits are listed under Pricing. Staff permissions and branch assignments help control access."],
+  ["How do subscriptions work?", "The listed plans are priced in naira, with monthly, quarterly and annual terms. You pay online from Billing in your account. Renewals are manual, so nothing is charged without you."],
   ["How do I get support?", "Sign in to your KASSA account and open Support to send a message to the support team."],
 ];
 
-const money = (amount: number) => "₦" + amount.toLocaleString("en-NG");
+const money = (amount: number) => "₦" + amount.toLocaleString("en-NG", { maximumFractionDigits: 2 });
 
 function DashboardPreview({ compact = false }: { compact?: boolean }) {
   return (
@@ -119,12 +123,12 @@ function FeaturePreview({ index }: { index: number }) {
   );
 }
 
-export default function LandingPage() {
+export default function LandingPage({ pricing }: { pricing: PublicPricing | null }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeFeature, setActiveFeature] = useState(0);
   const [cycle, setCycle] = useState(0);
   const feature = features[activeFeature];
-  const billing = cycles[cycle];
+  const billing = pricing ? pricing.cycles[Math.min(cycle, pricing.cycles.length - 1)] : null;
 
   return (
     <div className={styles.page} id="top">
@@ -230,21 +234,27 @@ export default function LandingPage() {
               <div><p className={styles.sectionLabel}>Pricing</p><h2>Room to grow.</h2></div>
               <p>Start with the free owner-only tier, or choose a paid plan based on the number of branches and staff you need.</p>
             </div>
-            <div className={styles.pricingControls}>
-              <div className={styles.cycleToggle} role="group" aria-label="Billing period">
-                {cycles.map((c, i) => <button key={c.label} type="button" aria-pressed={i === cycle} className={i === cycle ? styles.cycleSelected : ""} onClick={() => setCycle(i)}>{c.label}{c.discount > 0 && <span>−{c.discount}%</span>}</button>)}
+            {pricing && billing ? <>
+              <div className={styles.pricingControls}>
+                <div className={styles.cycleToggle} role="group" aria-label="Billing period">
+                  {pricing.cycles.map((c, i) => <button key={c.code} type="button" aria-pressed={c === billing} className={c === billing ? styles.cycleSelected : ""} onClick={() => setCycle(i)}>{c.label}{c.discountPercent > 0 && <span>−{c.discountPercent}%</span>}</button>)}
+                </div>
+                <span>All prices in Nigerian naira.</span>
               </div>
-              <span>All prices in Nigerian naira.</span>
-            </div>
-            <div className={styles.planGrid}>
-              {plans.map(plan => <article key={plan.name} className={styles.plan}>
-                <h3>{plan.name}</h3><p>{plan.description}</p>
-                <div className={styles.price}><strong>{money(plan.amount * billing.months * (100 - billing.discount) / 100)}</strong><span> / {billing.period}</span></div>
-                <ul><li><Check size={16} />{plan.branches} {plan.branches === 1 ? "branch" : "branches"}</li><li><Check size={16} />{plan.staff} staff, excluding owner</li><li><Check size={16} />Customer management</li><li><Check size={16} />Reports & gross-profit overview</li><li><Check size={16} />Business data export</li></ul>
-                <Link className={styles.planButton} href="/sign-up">Create an account <ArrowRight size={16} /></Link>
-              </article>)}
-            </div>
-            <p className={styles.pricingNote}>Free tier: one branch, owner only. Paid plans share the same premium features; limits vary by tier. Online subscription billing is pending activation. Manual renewals.</p>
+              <div className={styles.planGrid}>
+                {pricing.tiers.map(plan => <article key={plan.code} className={styles.plan}>
+                  <h3>{plan.name}</h3><p>{planDescriptions[plan.code] ?? ""}</p>
+                  <div className={styles.price}><strong>{money(plan.monthlyKobo * billing.months * (100 - billing.discountPercent) / 10000)}</strong><span> / {billing.durationDays} days</span></div>
+                  <ul>
+                    <li><Check size={16} />{count(plan.maxBranches, "branch", "branches")}</li>
+                    <li><Check size={16} />{plan.maxStaff} staff, {plan.ownerIncluded ? "including" : "excluding"} owner</li>
+                    {featureLines.filter(line => plan.features[line.key]).map(line => <li key={line.key}><Check size={16} />{line.label}</li>)}
+                  </ul>
+                  <Link className={styles.planButton} href="/sign-up">Create an account <ArrowRight size={16} /></Link>
+                </article>)}
+              </div>
+              <p className={styles.pricingNote}>Free tier: {count(pricing.free.maxBranches, "branch", "branches")}, {pricing.free.ownerIncluded && pricing.free.maxStaff === 1 ? "owner only" : pricing.free.maxStaff + " staff"}. Limits and features vary by plan. Renewals are manual: you choose when to pay for the next period.</p>
+            </> : <p className={styles.pricingNote}>Current prices could not be loaded just now. <Link href="/sign-up">Create a free account</Link> to see the plans in Billing, or reload this page.</p>}
           </div>
         </section>
 

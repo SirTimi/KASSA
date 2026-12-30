@@ -621,7 +621,11 @@ function SettingsContent() {
               <Text style={s.planLimit}>{plan.entitlement.maxStaff} staff members</Text>
             </View>
             <Text style={s.planDescription}>{plan.entitlement.ownerIncluded === false ? 'Owner account included at no extra cost' : 'Staff limit includes owner'}</Text>
-            {['Sales & inventory', 'Customer management', 'Reports & analytics', 'Offline sales', 'Digital receipts', 'Gross profit & data export'].map(feature =>
+            {['Sales & inventory', 'Offline sales', 'Digital receipts',
+              ...(plan.entitlement.features.customers ? ['Customer management'] : []),
+              ...(plan.entitlement.features.reports ? ['Reports & analytics'] : []),
+              ...(plan.entitlement.features.grossProfit ? ['Gross profit'] : []),
+              ...(plan.entitlement.features.dataExport ? ['Business data export'] : [])].map(feature =>
               <Text key={feature} style={s.planFeature}>✓  {feature}</Text>)}
             <SmallAction label={(billing.subscription.status === 'ACTIVE' ? 'Renew with ' : 'Choose ') + (plan.tierName || plan.name)}
               disabled={billingBusy || !billing.configured}

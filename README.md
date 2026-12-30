@@ -59,4 +59,14 @@ The trigger and service configuration are managed in Google Cloud, outside Git. 
 
 See [subscription billing setup](backend/SUBSCRIPTION_BILLING_SETUP.md) for Monnify. Configure [cPanel SMTP](backend/EMAIL_SETUP.md) for password recovery and email verification. Live billing and subscription feature gates must remain off until approved sandbox, live payment and entitlement validation. No merchant payment gateway, wallets or settlement processing.
 
+## Admin panel
+
+The admin panel is at /admin on the website, for KASSA's own team. Administrators sign in with their normal KASSA account; the API checks the role on every admin request.
+
+- Roles: Support (view the panel, answer support), Finance (also change plans and pricing), Super admin (also manage administrators). The role is `User.adminRole`.
+- First super admin: set `KASSA_BOOTSTRAP_ADMIN_EMAIL` on kassa-api to the email of an existing account. On the next start, if no super admin exists, that account becomes one. The setting does nothing afterwards.
+- Plans & pricing: plan names, monthly prices, branch and staff limits, features and the quarterly and annual discounts are stored in the database (`SubscriptionPlanTier`, `BillingSetting`) and edited at /admin/plans. The website, the app and checkout all read the same values.
+- A change applies to purchases and renewals made after it. Each payment stores the limits and features it bought (`SubscriptionCharge.entitlement`), so a business keeps them until that period ends.
+- Every change needs a reason and is written to `AdminAuditLog` (who, what, before and after), shown at /admin/log.
+
 Never commit .env files, database URLs, JWT secrets, payment API keys or signing keys.
