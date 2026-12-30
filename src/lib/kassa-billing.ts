@@ -65,3 +65,18 @@ export function verifySubscription(businessId: string, reference: string) {
   return billingFetch<{ reference: string; status: string; expiresAt: string | null }>(
     "verify", "POST", { businessId, reference });
 }
+
+/**
+ * What a plan card lists. The first three come with every plan; the rest are
+ * shown only when the plan includes them, because they can be changed per plan
+ * in the admin panel.
+ */
+export function planFeatureLines(features: { customers: boolean; reports: boolean; grossProfit: boolean; dataExport: boolean }): string[] {
+  return [
+    "Sales & inventory", "Offline sales", "Digital receipts",
+    ...(features.customers ? ["Customer management"] : []),
+    ...(features.reports ? ["Reports & analytics"] : []),
+    ...(features.grossProfit ? ["Gross profit"] : []),
+    ...(features.dataExport ? ["Business data export"] : []),
+  ];
+}

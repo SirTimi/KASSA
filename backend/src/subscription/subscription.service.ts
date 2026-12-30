@@ -5,9 +5,10 @@ import {
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  SUBSCRIPTION_PLANS, SUBSCRIPTION_ENTITLEMENTS, PAID_PLAN_CODES,
+  PAID_PLAN_CODES,
   businessEntitlement, featureGatesEnabled, subscriptionPeriod,
 } from './subscription-access';
+import { entitlementOf, loadCatalogue } from './plan-catalogue';
 
 import { monnifyConfig, monnifyToken, initializeMonnify, queryMonnify, trustedMonnifyCheckout, validMonnifyReference, monnifyAmountKobo, type GatewayDomain } from './monnify-gateway';
 import { entitlementDomain } from './subscription-access';
@@ -16,9 +17,9 @@ import { entitlementDomain } from './subscription-access';
 export class SubscriptionService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Approved catalog: server is the sole authority for price and term. */
-  private plans() {
-    return SUBSCRIPTION_PLANS;
+  /** The plans on sale now. The server is the sole authority for price and term. */
+  private async plans() {
+    return (await loadCatalogue(this.prisma)).plans;
   }
 
   private async owner(userId: string, businessId: string) {
@@ -38,6 +39,7 @@ export class SubscriptionService {
     });
     const now = new Date();
     const domain = entitlementDomain();
+    const catalogue = await loadCatalogue(this.prisma);
     const current = await this.prisma.subscriptionCharge.findFirst({
       where: { businessId, gatewayDomain: domain, status: 'SUCCEEDED', planCode: { in: PAID_PLAN_CODES },
         periodEnd: { gt: now }, OR: [{ periodStart: null }, { periodStart: { lte: now } }] },
@@ -51,7 +53,7 @@ export class SubscriptionService {
       .sort((a, b) => (b.periodEnd?.getTime() ?? 0) - (a.periodEnd?.getTime() ?? 0))[0];
     let configured = false;
     let environment: GatewayDomain | null = null;
-    try { environment = monnifyConfig().domain; configured = this.plans().length > 0; } catch { /* setup incomplete */ }
+    try { environment = monnifyConfig().domain; configured = true; } catch { /* setup incomplete */ }
     const pending = environment ? await this.prisma.subscriptionCharge.findFirst({
       where: { businessId, status: 'PENDING', gatewayProvider: 'MONNIFY', gatewayDomain: environment },
     }) : null;
@@ -65,10 +67,10 @@ export class SubscriptionService {
     });
     return {
       configured, environment, provider: 'MONNIFY', entitlementEnvironment: domain, currency: 'NGN',
-      plans: this.plans().map(plan => ({
+      plans: catalogue.plans.map(plan => ({
         ...plan,
         testPricing: false,
-        entitlement: SUBSCRIPTION_ENTITLEMENTS[plan.tier],
+        entitlement: { tier: plan.tier, ...entitlementOf(catalogue.tiers.find(tier => tier.code === plan.tier)!) },
       })),
       entitlement: await businessEntitlement(this.prisma, businessId),
       featureRestrictionsEnabled: featureGatesEnabled(),
@@ -92,7 +94,8 @@ export class SubscriptionService {
     await this.owner(userId, businessId);
     const config = monnifyConfig();
     const { domain } = config;
-    const plan = this.plans().find(item => item.code === planCode);
+    const catalogue = await loadCatalogue(this.prisma);
+    const plan = catalogue.plans.find(item => item.code === planCode);
     if (!plan) throw new BadRequestException('Choose a configured subscription plan');
     const pending = await this.prisma.subscriptionCharge.findFirst({
       where: { businessId, status: 'PENDING', gatewayProvider: 'MONNIFY', gatewayDomain: domain },
@@ -135,6 +138,8 @@ export class SubscriptionService {
       await this.prisma.subscriptionCharge.create({
         data: { businessId, planCode: plan.code, planName: plan.name,
           durationDays: plan.durationDays, amountKobo: plan.amountKobo,
+          // What this payment buys is fixed now. Later changes to the plan do not touch it.
+          entitlement: entitlementOf(catalogue.tiers.find(tier => tier.code === plan.tier)!),
           reference: ref, gatewayDomain: domain, gatewayProvider: 'MONNIFY' },
       });
     } catch (cause) {

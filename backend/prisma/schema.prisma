@@ -70,6 +70,9 @@ model User {
   fullName        String
   phone           String?
   isPlatformAdmin Boolean              @default(false)
+  // Admin panel role: SUPPORT, FINANCE or SUPER. Null for everyone else.
+  adminRole       String?              @db.VarChar(12)
+  adminActions    AdminAuditLog[]
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
   memberships     BusinessMembership[]
@@ -166,6 +169,8 @@ model SubscriptionCharge {
   confirmedAt      DateTime?
   periodStart      DateTime?
   periodEnd        DateTime?
+  // The limits and features this payment bought, fixed at purchase.
+  entitlement      Json?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   business         Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -531,4 +536,48 @@ model PushDevice {
   business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
   @@index([businessId, userId])
+}
+
+// A subscription plan as admins set it. Codes are fixed (free, starter, growth,
+// business, enterprise); the values are editable from the admin panel.
+model SubscriptionPlanTier {
+  code          String   @id @db.VarChar(24)
+  name          String   @db.VarChar(40)
+  monthlyKobo   Int
+  maxBranches   Int
+  maxStaff      Int
+  ownerIncluded Boolean  @default(false)
+  customers     Boolean  @default(true)
+  reports       Boolean  @default(true)
+  grossProfit   Boolean  @default(true)
+  dataExport    Boolean  @default(true)
+  sortOrder     Int
+  updatedAt     DateTime @default(now()) @updatedAt
+}
+
+// One row: the discounts for paying quarterly or annually.
+model BillingSetting {
+  id                       Int      @id @default(1)
+  quarterlyDiscountPercent Int      @default(10)
+  annualDiscountPercent    Int      @default(20)
+  updatedAt                DateTime @default(now()) @updatedAt
+}
+
+// Everything a platform administrator changes: who, what, when and why.
+model AdminAuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  adminUserId String?  @db.Uuid
+  adminEmail  String
+  action      String   @db.VarChar(60)
+  targetType  String?  @db.VarChar(40)
+  targetId    String?  @db.VarChar(80)
+  summary     String   @db.VarChar(300)
+  reason      String?  @db.VarChar(500)
+  before      Json?
+  after       Json?
+  createdAt   DateTime @default(now())
+  admin       User?    @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([action, createdAt])
 }

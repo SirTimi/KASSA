@@ -9,7 +9,7 @@ import { CheckCircle2, Loader2, Menu, ShieldAlert } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import ReferralPanel from "@/components/ReferralPanel";
 import { getInventoryContext } from "@/lib/inventory-client";
-import { loadBilling, beginSubscription, verifySubscription, type BillingStatus, type BillingCycle } from "@/lib/kassa-billing";
+import { loadBilling, beginSubscription, verifySubscription, planFeatureLines, type BillingStatus, type BillingCycle } from "@/lib/kassa-billing";
 import {
   getBusinessSettings, updateBusinessSettings, getMerchantBankAccounts,
   addMerchantBankAccount, updateMerchantBankAccount, deleteMerchantBankAccount,
@@ -611,7 +611,7 @@ export default function SettingsPage() {
                           </div>
                           <p className="mt-2 text-xs text-gray-500">Owner account at no extra cost</p>
                           <ul className="my-4 flex-1 space-y-2 text-sm text-gray-600">
-                            {["Sales & inventory", "Customer management", "Reports & analytics", "Offline sales", "Digital receipts", "Gross profit & data export"].map(feature =>
+                            {planFeatureLines(plan.entitlement.features).map(feature =>
                               <li key={feature} className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />{feature}</li>)}
                           </ul>
                           <button type="button" disabled={billingBusy || !billing.configured}

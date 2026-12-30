@@ -9,6 +9,7 @@ import { HealthModule } from './health/health.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { SalesModule } from './sales/sales.module';
 import { CustomersModule } from './customers/customers.module';
+import { AdminModule } from './admin/admin.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { StaffBranchesModule } from './staff-branches/staff-branches.module';
 import { ReportsModule } from './reports/reports.module';
@@ -35,6 +36,7 @@ import { ExpensesModule } from './expenses/expenses.module';
     CustomersModule,
     StaffBranchesModule,
     NotificationsModule,
+    AdminModule,
     ReportsModule,
     SupportModule,
     ExpensesModule,

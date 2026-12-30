@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, Check, CreditCard, RefreshCw } from "lucide-react";
-import { beginSubscription, loadBilling, verifySubscription, type BillingCycle, type BillingStatus } from "@/lib/kassa-billing";
+import { beginSubscription, loadBilling, planFeatureLines, verifySubscription, type BillingCycle, type BillingStatus } from "@/lib/kassa-billing";
 import { loadAccess } from "@/lib/kassa-permissions";
 import styles from "./subscription.module.css";
 
@@ -143,9 +143,7 @@ export default function OnboardingSubscriptionPage() {
               <ul>
                 <li><Check size={16} />{plan.entitlement.maxBranches} {plan.entitlement.maxBranches === 1 ? "branch" : "branches"}</li>
                 <li><Check size={16} />{plan.entitlement.maxStaff} staff, excluding owner</li>
-                <li><Check size={16} />Customer management</li>
-                <li><Check size={16} />Reports and gross profit</li>
-                <li><Check size={16} />Business data export</li>
+                {planFeatureLines(plan.entitlement.features).slice(3).map(feature => <li key={feature}><Check size={16} />{feature}</li>)}
               </ul>
               <button type="button" className={styles.secondary} disabled={busy || !billing.configured} onClick={() => void purchase(plan.code)}>{busy ? "Please wait…" : !billing.configured ? "Coming soon" : "Choose " + (plan.tierName || plan.name)}</button>
             </article>)}

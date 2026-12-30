@@ -2,72 +2,41 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 
-export const BILLING_CYCLES = [
-  { code: 'monthly', label: 'Monthly', months: 1, durationDays: 30, discountPercent: 0 },
-  { code: 'quarterly', label: 'Quarterly', months: 3, durationDays: 90, discountPercent: 10 },
-  { code: 'annual', label: 'Annually', months: 12, durationDays: 365, discountPercent: 20 },
-] as const;
-export const PAID_TIERS = [
-  { code: 'starter', name: 'Starter', monthlyKobo: 200_000, maxBranches: 1, maxStaff: 3 },
-  { code: 'growth', name: 'Growth', monthlyKobo: 500_000, maxBranches: 2, maxStaff: 10 },
-  { code: 'business', name: 'Business', monthlyKobo: 1_000_000, maxBranches: 5, maxStaff: 25 },
-  { code: 'enterprise', name: 'Enterprise', monthlyKobo: 1_800_000, maxBranches: 10, maxStaff: 50 },
-] as const;
-export type PaidTier = typeof PAID_TIERS[number]['code'];
-export type BillingCycle = typeof BILLING_CYCLES[number]['code'];
+import {
+  BILLING_CYCLE_CODES, PAID_TIER_CODES, entitlementOf, loadCatalogue, readEntitlement,
+  type BillingCycle, type PaidTier, type PlanEntitlement, type PremiumFeature,
+} from './plan-catalogue';
+
+export type { BillingCycle, PaidTier, PremiumFeature };
 export type SubscriptionTier = 'free' | 'monthly' | 'quarterly' | 'annual' | PaidTier;
-export type PremiumFeature = 'customers' | 'reports' | 'grossProfit' | 'dataExport';
-export type SubscriptionEntitlement = {
-  tier: SubscriptionTier;
-  maxBranches: number;
-  maxStaff: number;
-  ownerIncluded: boolean;
-  features: Record<PremiumFeature, boolean>;
-};
+export type SubscriptionEntitlement = PlanEntitlement & { tier: SubscriptionTier };
+
+// Plans sold before the four tiers existed. Their payments carry no stored
+// entitlement, so what they bought is fixed here until they run out.
 const fullFeatures = { customers: true, reports: true, grossProfit: true, dataExport: true };
-function paidEntitlement(tier: typeof PAID_TIERS[number]): SubscriptionEntitlement {
-  return { tier: tier.code, maxBranches: tier.maxBranches, maxStaff: tier.maxStaff,
-    ownerIncluded: false, features: { ...fullFeatures } };
-}
-// Legacy paid charges retain their purchased entitlements until expiration.
-export const SUBSCRIPTION_ENTITLEMENTS: Record<SubscriptionTier, SubscriptionEntitlement> = {
-  free: { tier: 'free', maxBranches: 1, maxStaff: 1, ownerIncluded: true,
-    features: { customers: false, reports: false, grossProfit: false, dataExport: false } },
-  monthly: { tier: 'monthly', maxBranches: 1, maxStaff: 3, ownerIncluded: true,
+const LEGACY_ENTITLEMENTS: Record<'monthly' | 'quarterly' | 'annual', PlanEntitlement> = {
+  monthly: { maxBranches: 1, maxStaff: 3, ownerIncluded: true,
     features: { customers: true, reports: false, grossProfit: false, dataExport: false } },
-  quarterly: { tier: 'quarterly', maxBranches: 3, maxStaff: 15, ownerIncluded: true,
+  quarterly: { maxBranches: 3, maxStaff: 15, ownerIncluded: true,
     features: { customers: true, reports: true, grossProfit: false, dataExport: false } },
-  annual: { tier: 'annual', maxBranches: 10, maxStaff: 50, ownerIncluded: true,
-    features: { ...fullFeatures } },
-  starter: paidEntitlement(PAID_TIERS[0]),
-  growth: paidEntitlement(PAID_TIERS[1]),
-  business: paidEntitlement(PAID_TIERS[2]),
-  enterprise: paidEntitlement(PAID_TIERS[3]),
+  annual: { maxBranches: 10, maxStaff: 50, ownerIncluded: true, features: { ...fullFeatures } },
 };
-export const SUBSCRIPTION_PLANS = PAID_TIERS.flatMap(tier => BILLING_CYCLES.map(cycle => ({
-  code: tier.code + '_' + cycle.code,
-  name: tier.name + ' · ' + cycle.label,
-  tier: tier.code,
-  tierName: tier.name,
-  billingCycle: cycle.code,
-  amountKobo: tier.monthlyKobo * cycle.months * (100 - cycle.discountPercent) / 100,
-  durationDays: cycle.durationDays,
-  discountPercent: cycle.discountPercent,
-  savingsKobo: tier.monthlyKobo * cycle.months * cycle.discountPercent / 100,
-  monthlyEquivalentKobo: tier.monthlyKobo * (100 - cycle.discountPercent) / 100,
-})));
 const LEGACY_PLAN_CODES = ['monthly', 'quarterly', 'annual'] as const;
-export const PAID_PLAN_CODES = [...LEGACY_PLAN_CODES, ...SUBSCRIPTION_PLANS.map(p => p.code)];
+/** Every plan code a paid subscription can carry. The codes are fixed; prices and limits are not. */
+export const PAID_PLAN_CODES: string[] = [
+  ...LEGACY_PLAN_CODES,
+  ...PAID_TIER_CODES.flatMap(tier => BILLING_CYCLE_CODES.map(cycle => tier + '_' + cycle)),
+];
 export function tierForPlan(code: string): SubscriptionTier {
-  const plan = SUBSCRIPTION_PLANS.find(p => p.code === code);
-  if (plan) return plan.tier;
+  const tier = PAID_TIER_CODES.find(item => code.startsWith(item + '_') && (BILLING_CYCLE_CODES as readonly string[]).includes(code.slice(item.length + 1)));
+  if (tier) return tier;
   return LEGACY_PLAN_CODES.find(p => p === code) ?? 'free';
 }
 
 /** Higher number = higher tier. Legacy and unknown plans rank lowest. */
 export function tierRank(planCode: string): number {
-  const plan = SUBSCRIPTION_PLANS.find(p => p.code === planCode);
-  return plan ? PAID_TIERS.findIndex(tier => tier.code === plan.tier) + 1 : 0;
+  const tier = tierForPlan(planCode);
+  return (PAID_TIER_CODES as readonly string[]).indexOf(tier) + 1;
 }
 
 export type RunningCharge = {
@@ -122,8 +91,8 @@ export function entitlementDomain(): 'test' | 'live' {
   return process.env.NODE_ENV === 'production' || process.env.MONNIFY_ENVIRONMENT === 'live' ? 'live' : 'test';
 }
 
-type EntitlementStore = Pick<PrismaService, 'subscriptionCharge'>;
-type CapacityStore = Pick<PrismaService, 'subscriptionCharge' | 'branch' | 'businessMembership' | 'staffInvitation'>;
+type EntitlementStore = Pick<PrismaService, 'subscriptionCharge'> & Partial<Pick<PrismaService, 'subscriptionPlanTier' | 'billingSetting'>>;
+type CapacityStore = EntitlementStore & Pick<PrismaService, 'branch' | 'businessMembership' | 'staffInvitation'>;
 
 export async function businessEntitlement(prisma: EntitlementStore, businessId: string) {
   const now = new Date();
@@ -134,10 +103,28 @@ export async function businessEntitlement(prisma: EntitlementStore, businessId: 
       OR: [{ periodStart: null }, { periodStart: { lte: now } }],
     },
     orderBy: { periodEnd: 'desc' },
-    select: { planCode: true, periodEnd: true },
+    select: { planCode: true, periodEnd: true, entitlement: true },
   });
   const tier = tierForPlan(active?.planCode ?? 'free');
-  return { ...SUBSCRIPTION_ENTITLEMENTS[tier], expiresAt: active?.periodEnd?.toISOString() ?? null };
+  return { ...(await entitlementFor(prisma, tier, active?.entitlement)), tier, expiresAt: active?.periodEnd?.toISOString() ?? null };
+}
+
+/**
+ * What a business may do on a plan.
+ *
+ * A payment keeps the limits and features it bought (stored on it at
+ * purchase), so a later change to a plan never takes anything away from a
+ * business in the middle of a period it has paid for. Old plans and payments
+ * without a stored value use their fixed or current values. The free plan is
+ * never bought, so it always follows the current values.
+ */
+export async function entitlementFor(prisma: EntitlementStore, tier: SubscriptionTier, stored?: unknown): Promise<PlanEntitlement> {
+  const bought = readEntitlement(stored);
+  if (bought) return bought;
+  if (tier === 'monthly' || tier === 'quarterly' || tier === 'annual') return LEGACY_ENTITLEMENTS[tier];
+  const catalogue = await loadCatalogue(prisma);
+  if (tier === 'free') return entitlementOf(catalogue.free);
+  return entitlementOf(catalogue.tiers.find(item => item.code === tier)!);
 }
 
 const labels: Record<PremiumFeature, string> = {
