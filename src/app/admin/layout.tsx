@@ -8,10 +8,13 @@ import { adminMe, AdminAccessError, type AdminMe } from "@/lib/admin-client";
 const roleNames: Record<AdminMe["role"], string> = { SUPPORT: "Support", FINANCE: "Finance", SUPER: "Super admin" };
 const pages = [
   { href: "/admin", label: "Overview" },
+  { href: "/admin/businesses", label: "Businesses" },
   { href: "/admin/plans", label: "Plans & pricing" },
   { href: "/admin/log", label: "Admin log" },
   { href: "/support", label: "Support inbox" },
 ];
+
+const isCurrent = (pathname: string, href: string) => href === "/admin" ? pathname === href : pathname === href || pathname.startsWith(href + "/");
 
 // Shown to every admin page. It only decides what to draw: the API refuses
 // every admin request from anyone who is not an administrator.
@@ -51,8 +54,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <span className="text-lg font-bold">KASSA admin</span>
           <nav aria-label="Admin sections" className="flex flex-wrap gap-1">
-            {pages.map(page => <Link key={page.href} href={page.href} aria-current={pathname === page.href ? "page" : undefined}
-              className={"rounded-lg px-3 py-1.5 text-sm font-semibold " + (pathname === page.href ? "bg-emerald-800 text-white" : "text-gray-700 hover:bg-gray-100")}>{page.label}</Link>)}
+            {pages.map(page => <Link key={page.href} href={page.href} aria-current={isCurrent(pathname, page.href) ? "page" : undefined}
+              className={"rounded-lg px-3 py-1.5 text-sm font-semibold " + (isCurrent(pathname, page.href) ? "bg-emerald-800 text-white" : "text-gray-700 hover:bg-gray-100")}>{page.label}</Link>)}
           </nav>
         </div>
         <p className="text-xs text-gray-600">{me.email} · <span className="font-semibold text-emerald-800">{roleNames[me.role]}</span></p>

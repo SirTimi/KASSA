@@ -1,8 +1,13 @@
-import { BadRequestException, ConflictException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { buildCatalogue, forgetCatalogue, type TierValues } from '../subscription/plan-catalogue';
+import { buildCatalogue, entitlementOf, forgetCatalogue, loadCatalogue, type TierValues } from '../subscription/plan-catalogue';
+import { businessEntitlement, entitlementDomain, PAID_PLAN_CODES } from '../subscription/subscription-access';
 import { requireAdmin, roleAtLeast, type Admin } from './admin-access';
 import { checkPlanSettings, describePlanChange, type PlanSettings } from './plan-change';
+import { grantDay, grantPeriod, isPaidTier, MAX_GRANT_DAYS } from './plan-grant';
+
+const PAGE_SIZE = 25;
 
 @Injectable()
 export class AdminService implements OnModuleInit {
@@ -111,5 +116,134 @@ export class AdminService implements OnModuleInit {
       select: { id: true, adminEmail: true, action: true, summary: true, reason: true, createdAt: true },
     });
     return entries.map(entry => ({ ...entry, createdAt: entry.createdAt.toISOString() }));
+  }
+
+  /** The plan each of the given businesses is on right now; businesses on the free plan are absent. */
+  private async currentPlans(businessIds: string[]) {
+    const now = new Date();
+    const charges = await this.prisma.subscriptionCharge.findMany({
+      where: { businessId: { in: businessIds }, gatewayDomain: entitlementDomain(), status: 'SUCCEEDED', planCode: { in: PAID_PLAN_CODES },
+        periodEnd: { gt: now }, OR: [{ periodStart: null }, { periodStart: { lte: now } }] },
+      orderBy: { periodEnd: 'desc' }, select: { businessId: true, planName: true, periodEnd: true },
+    });
+    const plans = new Map<string, { planName: string; expiresAt: string | null }>();
+    for (const charge of charges) {
+      if (!plans.has(charge.businessId)) plans.set(charge.businessId, { planName: charge.planName, expiresAt: charge.periodEnd?.toISOString() ?? null });
+    }
+    return plans;
+  }
+
+  /** Businesses, newest first, optionally filtered by business name or the owner's email. No sales or customer data. */
+  async businesses(userId: string, search: string, page: number) {
+    await requireAdmin(this.prisma, userId);
+    const term = search.trim().slice(0, 80);
+    const pageNumber = Number.isInteger(page) && page > 0 ? Math.min(page, 10_000) : 1;
+    const where = term ? { OR: [
+      { name: { contains: term, mode: 'insensitive' as const } },
+      { memberships: { some: { role: { name: 'Owner' }, user: { email: { contains: term, mode: 'insensitive' as const } } } } },
+    ] } : {};
+    const [total, rows] = await Promise.all([
+      this.prisma.business.count({ where }),
+      this.prisma.business.findMany({
+        where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: (pageNumber - 1) * PAGE_SIZE, take: PAGE_SIZE,
+        select: { id: true, name: true, createdAt: true,
+          memberships: { where: { role: { name: 'Owner' } }, take: 1, select: { user: { select: { fullName: true, email: true } } } },
+          _count: { select: { branches: true, memberships: true } } },
+      }),
+    ]);
+    const plans = await this.currentPlans(rows.map(row => row.id));
+    return {
+      total, page: pageNumber, pageSize: PAGE_SIZE,
+      businesses: rows.map(row => ({
+        id: row.id, name: row.name, createdAt: row.createdAt.toISOString(),
+        owner: row.memberships[0]?.user ?? null,
+        branches: row._count.branches, people: row._count.memberships,
+        plan: plans.get(row.id) ?? null,
+      })),
+    };
+  }
+
+  /** One business: who owns it, the plan it is on and its subscription payments. */
+  async business(userId: string, businessId: string) {
+    const admin = await requireAdmin(this.prisma, userId);
+    const row = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true, name: true, type: true, createdAt: true,
+        memberships: { where: { role: { name: 'Owner' } }, take: 1, select: { user: { select: { fullName: true, email: true, emailVerifiedAt: true } } } },
+        _count: { select: { branches: true, memberships: true } } },
+    });
+    if (!row) throw new NotFoundException('Business not found.');
+    const [entitlement, charges, catalogue] = await Promise.all([
+      businessEntitlement(this.prisma, businessId),
+      this.prisma.subscriptionCharge.findMany({ where: { businessId, gatewayDomain: entitlementDomain() }, orderBy: { createdAt: 'desc' }, take: 20,
+        select: { id: true, planName: true, amountKobo: true, durationDays: true, status: true, gatewayProvider: true, periodStart: true, periodEnd: true, createdAt: true } }),
+      loadCatalogue(this.prisma),
+    ]);
+    const owner = row.memberships[0]?.user;
+    // The end of everything already paid for or granted, including periods queued after the current one.
+    const now = Date.now();
+    const coveredUntil = charges.filter(charge => charge.status === 'SUCCEEDED' && charge.periodEnd && charge.periodEnd.getTime() > now)
+      .reduce<Date | null>((latest, charge) => !latest || charge.periodEnd! > latest ? charge.periodEnd : latest, null);
+    return {
+      coveredUntil: coveredUntil?.toISOString() ?? null,
+      id: row.id, name: row.name, type: row.type, createdAt: row.createdAt.toISOString(),
+      owner: owner ? { fullName: owner.fullName, email: owner.email, emailVerified: !!owner.emailVerifiedAt } : null,
+      branches: row._count.branches, people: row._count.memberships,
+      entitlement,
+      planName: entitlement.tier === 'free' ? catalogue.free.name : (catalogue.tiers.find(tier => tier.code === entitlement.tier)?.name ?? entitlement.tier),
+      payments: charges.map(charge => ({
+        id: charge.id, planName: charge.planName, amountKobo: charge.amountKobo, durationDays: charge.durationDays, status: charge.status,
+        grantedByAdmin: charge.gatewayProvider === 'ADMIN',
+        periodStart: charge.periodStart?.toISOString() ?? null, periodEnd: charge.periodEnd?.toISOString() ?? null, createdAt: charge.createdAt.toISOString(),
+      })),
+      grantTiers: catalogue.tiers.map(tier => ({ code: tier.code, name: tier.name })),
+      canGrant: roleAtLeast(admin.role, 'FINANCE'), maxGrantDays: MAX_GRANT_DAYS,
+    };
+  }
+
+  /** Finance and super admins: give a business a plan, or more time on the plan it has, without a payment. */
+  async grantPlan(userId: string, businessId: string, body: { tier?: unknown; days?: unknown; reason?: unknown }) {
+    const admin = await requireAdmin(this.prisma, userId, 'FINANCE');
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (reason.length < 5 || reason.length > 500) throw new BadRequestException('Give a reason for this grant (5 to 500 characters). It is kept in the admin log.');
+    if (!isPaidTier(body.tier)) throw new BadRequestException('Choose the plan to grant.');
+    const days = body.days;
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > MAX_GRANT_DAYS) {
+      throw new BadRequestException('The number of days must be a whole number from 1 to ' + MAX_GRANT_DAYS + '.');
+    }
+    const tierCode = body.tier;
+    const business = await this.prisma.business.findUnique({ where: { id: businessId }, select: { id: true, name: true } });
+    if (!business) throw new NotFoundException('Business not found.');
+    const tier = (await loadCatalogue(this.prisma)).tiers.find(item => item.code === tierCode)!;
+    const domain = entitlementDomain();
+    const now = new Date();
+    try {
+      const result = await this.prisma.$transaction(async tx => {
+        const running = await tx.subscriptionCharge.findMany({
+          where: { businessId, status: 'SUCCEEDED', gatewayDomain: domain, periodEnd: { gt: now } },
+          select: { id: true, planCode: true, amountKobo: true, durationDays: true, periodStart: true, periodEnd: true },
+        });
+        const period = grantPeriod(tierCode, days, running, now);
+        if (!period.ok) throw new ConflictException(period.problem);
+        const until = grantDay(period.end);
+        const summary = (period.extends ? 'Extended ' + tier.name + ' by ' : 'Granted ' + tier.name + ' for ') + days + (days === 1 ? ' day' : ' days') +
+          ' to ' + business.name + ' (until ' + until + ')';
+        const charge = await tx.subscriptionCharge.create({ data: {
+          businessId, planCode: tierCode + '_monthly', planName: tier.name + ' · Granted by KASSA', durationDays: days, amountKobo: 0,
+          reference: 'KSG-' + randomUUID(), status: 'SUCCEEDED', gatewayDomain: domain, gatewayProvider: 'ADMIN',
+          confirmedAt: now, periodStart: period.start, periodEnd: period.end, entitlement: entitlementOf(tier),
+        } });
+        await tx.adminAuditLog.create({ data: {
+          adminUserId: admin.id, adminEmail: admin.email, action: 'subscription.grant', targetType: 'business', targetId: businessId,
+          summary: summary.slice(0, 300), reason,
+          after: { chargeId: charge.id, tier: tierCode, days, periodStart: period.start.toISOString(), periodEnd: period.end.toISOString() },
+        } });
+        return { summary, periodStart: period.start.toISOString(), periodEnd: period.end.toISOString(), extended: period.extends };
+      }, { isolationLevel: 'Serializable' });
+      return result;
+    } catch (cause) {
+      if ((cause as { code?: string })?.code === 'P2034') throw new ConflictException('This business\'s subscription changed at the same time. Check it and try again.');
+      throw cause;
+    }
   }
 }

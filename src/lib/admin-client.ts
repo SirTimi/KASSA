@@ -42,6 +42,26 @@ export function saveAdminPlans(payload: Pick<AdminPlans, "version" | "tiers" | "
   return kassaSend<AdminPlans & { changes: string[] }>("PATCH", "/api/admin/plans", payload);
 }
 
+export type AdminBusinessRow = {
+  id: string; name: string; createdAt: string; owner: { fullName: string; email: string } | null;
+  branches: number; people: number; plan: { planName: string; expiresAt: string | null } | null;
+};
+export type AdminBusinessList = { total: number; page: number; pageSize: number; businesses: AdminBusinessRow[] };
+export type AdminBusiness = {
+  id: string; name: string; type: string | null; createdAt: string;
+  owner: { fullName: string; email: string; emailVerified: boolean } | null;
+  branches: number; people: number; planName: string; coveredUntil: string | null;
+  entitlement: { tier: string; maxBranches: number; maxStaff: number; ownerIncluded: boolean; features: Record<PlanFeature, boolean>; expiresAt: string | null };
+  payments: { id: string; planName: string; amountKobo: number; durationDays: number; status: string; grantedByAdmin: boolean; periodStart: string | null; periodEnd: string | null; createdAt: string }[];
+  grantTiers: { code: string; name: string }[]; canGrant: boolean; maxGrantDays: number;
+};
+export const adminBusinesses = (search: string, page: number) =>
+  adminGet<AdminBusinessList>("businesses?" + new URLSearchParams({ ...(search.trim() ? { search: search.trim() } : {}), page: String(page) }).toString());
+export const adminBusiness = (id: string) => adminGet<AdminBusiness>("businesses/" + encodeURIComponent(id));
+export function grantAdminPlan(businessId: string, payload: { tier: string; days: number; reason: string }) {
+  return kassaSend<{ summary: string; periodStart: string; periodEnd: string; extended: boolean }>("POST", "/api/admin/businesses/" + encodeURIComponent(businessId) + "/grant-plan", payload);
+}
+
 export const naira = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 });
 /** The price a business pays for a plan and period under the given settings. Mirrors the server's sum. */
 export function planPriceKobo(monthlyKobo: number, months: number, discountPercent: number): number {
