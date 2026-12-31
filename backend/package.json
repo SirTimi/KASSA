@@ -15,7 +15,7 @@
     "db:studio": "prisma studio",
     "typecheck": "npm run db:generate && tsc --noEmit",
     "test:paystack": "node --require ts-node/register --test test/paystack-signature.test.cjs",
-    "test:subscription": "node --require ts-node/register --test test/subscription-entitlements.test.cjs test/plan-grant.test.cjs",
+    "test:subscription": "node --require ts-node/register --test test/subscription-entitlements.test.cjs test/plan-grant.test.cjs test/admin-team.test.cjs",
     "test:expenses": "node --require ts-node/register --test test/expenses.test.cjs",
     "test:discounts": "node --require ts-node/register --test test/sale-discount.test.cjs",
     "test:inventory": "node --require ts-node/register --test test/inventory-management.test.cjs",

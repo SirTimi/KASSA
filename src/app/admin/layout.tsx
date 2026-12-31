@@ -10,6 +10,7 @@ const pages = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/businesses", label: "Businesses" },
   { href: "/admin/plans", label: "Plans & pricing" },
+  { href: "/admin/admins", label: "Administrators", superOnly: true },
   { href: "/admin/log", label: "Admin log" },
   { href: "/support", label: "Support inbox" },
 ];
@@ -54,7 +55,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <span className="text-lg font-bold">KASSA admin</span>
           <nav aria-label="Admin sections" className="flex flex-wrap gap-1">
-            {pages.map(page => <Link key={page.href} href={page.href} aria-current={isCurrent(pathname, page.href) ? "page" : undefined}
+            {pages.filter(page => !("superOnly" in page) || me.canManageAdmins).map(page => <Link key={page.href} href={page.href} aria-current={isCurrent(pathname, page.href) ? "page" : undefined}
               className={"rounded-lg px-3 py-1.5 text-sm font-semibold " + (isCurrent(pathname, page.href) ? "bg-emerald-800 text-white" : "text-gray-700 hover:bg-gray-100")}>{page.label}</Link>)}
           </nav>
         </div>

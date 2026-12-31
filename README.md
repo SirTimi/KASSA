@@ -65,6 +65,8 @@ The admin panel is at /admin on the website, for KASSA's own team. Administrator
 
 - Roles: Support (view the panel, answer support), Finance (also change plans and pricing), Super admin (also manage administrators). The role is `User.adminRole`.
 - First super admin: set `KASSA_BOOTSTRAP_ADMIN_EMAIL` on kassa-api to the email of an existing account. On the next start, if no super admin exists, that account becomes one. The setting does nothing afterwards.
+- Administrators (/admin/admins, super admins only): add an existing KASSA account by email, change a role or remove admin access. The account's email must be verified. Nobody can change their own access and the last super admin cannot be lowered or removed. A change applies on the person's next request, because the role is read from the database every time.
+- The panel shows no sales, stock or customer figures for any business. Keep it that way.
 - Plans & pricing: plan names, monthly prices, branch and staff limits, features and the quarterly and annual discounts are stored in the database (`SubscriptionPlanTier`, `BillingSetting`) and edited at /admin/plans. The website, the app and checkout all read the same values.
 - A change applies to purchases and renewals made after it. Each payment stores the limits and features it bought (`SubscriptionCharge.entitlement`), so a business keeps them until that period ends.
 - Businesses (/admin/businesses): search by business name or owner email; a business page shows its owner, current plan and subscription payments. It shows no sales, stock or customer records.

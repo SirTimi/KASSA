@@ -10,11 +10,18 @@ type Method = "GET" | "PATCH" | "POST";
 
 function resolvePath(segments: string[], method: Method): string | null {
   if (segments.length === 1) {
-    if (method === "GET" && ["me", "plans", "audit-log", "businesses"].includes(segments[0])) return segments[0];
+    if (method === "GET" && ["me", "plans", "audit-log", "businesses", "admins"].includes(segments[0])) return segments[0];
+    if (method === "POST" && segments[0] === "admins") return "admins";
     if (method === "PATCH" && segments[0] === "plans") return "plans";
     return null;
   }
-  if (segments[0] !== "businesses" || !UUID.test(segments[1])) return null;
+  if (!UUID.test(segments[1])) return null;
+  if (segments[0] === "admins") {
+    if (method === "PATCH" && segments.length === 2) return `admins/${segments[1]}`;
+    if (method === "POST" && segments.length === 3 && segments[2] === "remove") return `admins/${segments[1]}/remove`;
+    return null;
+  }
+  if (segments[0] !== "businesses") return null;
   if (method === "GET" && segments.length === 2) return `businesses/${segments[1]}`;
   if (method === "POST" && segments.length === 3 && segments[2] === "grant-plan") return `businesses/${segments[1]}/grant-plan`;
   return null;
