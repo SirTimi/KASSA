@@ -1,7 +1,8 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { IsArray, IsIn, IsInt, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsArray, IsEmail, IsIn, IsInt, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ADMIN_ROLES } from './admin-access';
 import { PAID_TIER_CODES } from '../subscription/plan-catalogue';
 import { MAX_GRANT_DAYS } from './plan-grant';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
@@ -20,6 +21,19 @@ class UpdatePlansDto {
 class GrantPlanDto {
   @IsIn(PAID_TIER_CODES as readonly string[]) tier!: string;
   @IsInt() @Min(1) @Max(MAX_GRANT_DAYS) days!: number;
+  @IsString() @MaxLength(500) reason!: string;
+}
+
+class AddAdminDto {
+  @IsEmail() @MaxLength(254) email!: string;
+  @IsIn(ADMIN_ROLES as readonly string[]) role!: string;
+  @IsString() @MaxLength(500) reason!: string;
+}
+class ChangeAdminDto {
+  @IsIn(ADMIN_ROLES as readonly string[]) role!: string;
+  @IsString() @MaxLength(500) reason!: string;
+}
+class RemoveAdminDto {
   @IsString() @MaxLength(500) reason!: string;
 }
 
@@ -71,5 +85,32 @@ export class AdminController {
   @ApiOperation({ summary: 'Finance and super admins: give a plan or extra time without a payment, with a reason' })
   grantPlan(@Req() req: AuthenticatedRequest, @Param('businessId', new ParseUUIDPipe()) businessId: string, @Body() body: GrantPlanDto) {
     return this.admin.grantPlan(req.userId, businessId, body);
+  }
+
+  @Get('admins')
+  @ApiOperation({ summary: 'Super admins: everyone with admin access' })
+  admins(@Req() req: AuthenticatedRequest) { return this.admin.admins(req.userId); }
+
+  @Post('admins')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @ApiOperation({ summary: 'Super admins: give an existing account an admin role, with a reason' })
+  addAdmin(@Req() req: AuthenticatedRequest, @Body() body: AddAdminDto) {
+    return this.admin.setAdminRole(req.userId, { email: body.email }, body.role, body.reason);
+  }
+
+  @Patch('admins/:adminId')
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @ApiOperation({ summary: 'Super admins: change an administrator\'s role, with a reason' })
+  changeAdmin(@Req() req: AuthenticatedRequest, @Param('adminId', new ParseUUIDPipe()) adminId: string, @Body() body: ChangeAdminDto) {
+    return this.admin.setAdminRole(req.userId, { id: adminId }, body.role, body.reason);
+  }
+
+  @Post('admins/:adminId/remove')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @ApiOperation({ summary: 'Super admins: remove admin access, with a reason' })
+  removeAdmin(@Req() req: AuthenticatedRequest, @Param('adminId', new ParseUUIDPipe()) adminId: string, @Body() body: RemoveAdminDto) {
+    return this.admin.setAdminRole(req.userId, { id: adminId }, null, body.reason);
   }
 }

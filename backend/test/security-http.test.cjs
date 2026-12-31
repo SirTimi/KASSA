@@ -1770,3 +1770,90 @@ test('admin panel: businesses can be found, and a plan is granted or extended by
   assert.deepEqual(entries.map(entry => entry.reason), ['Goodwill after the outage', 'Ten more days agreed by phone']);
   assert.ok(entries.every(entry => /^grant-finance-/.test(entry.adminEmail) && entry.after.tier === 'growth'));
 });
+
+test('admin panel: only a super admin manages administrators; changes need a reason, are logged, take effect at once, and cannot lock the panel', async () => {
+  const { hash } = require('bcryptjs');
+  const make = async (name, data = {}) => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4), ...data } });
+    return { id: user.id, email: user.email, token: await tokenFor(user.id) };
+  };
+  const admin = (name, role) => make(name, { adminRole: role, isPlatformAdmin: true });
+  const superA = await admin('team-super-a', 'SUPER'), finance = await admin('team-finance', 'FINANCE'), support = await admin('team-support', 'SUPPORT');
+  const newcomer = await make('team-newcomer', { emailVerificationRequired: true, emailVerifiedAt: new Date() });
+  const unverified = await make('team-unverified', { emailVerificationRequired: true });
+  const call = (method, path, token, body, status = 200) => expectStatus('/admin/admins' + path, { method, token, body }, status);
+  const others = await prisma.user.findMany({ where: { adminRole: 'SUPER', id: { not: superA.id } }, select: { id: true } });
+  try {
+    // Leave superA as the only super admin for the "last one" checks.
+    await prisma.user.updateMany({ where: { id: { in: others.map(user => user.id) } }, data: { adminRole: 'FINANCE' } });
+
+    // Only a super admin sees or changes the team.
+    await get('/admin/admins', null, 401);
+    for (const token of [finance.token, support.token, newcomer.token]) {
+      await get('/admin/admins', token, 403);
+      await call('POST', '', token, { email: newcomer.email, role: 'SUPER', reason: 'Trying to add' }, 403);
+      await call('PATCH', '/' + support.id, token, { role: 'SUPER', reason: 'Trying to raise' }, 403);
+      await call('POST', '/' + superA.id + '/remove', token, { reason: 'Trying to remove' }, 403);
+    }
+    await call('POST', '', newcomer.token, { email: newcomer.email, role: 'SUPER', reason: 'Adding myself' }, 403);
+    assert.deepEqual([(await get('/admin/me', superA.token)).canManageAdmins, (await get('/admin/me', finance.token)).canManageAdmins], [true, false]);
+    const team = await get('/admin/admins', superA.token);
+    assert.deepEqual(team.filter(row => [superA.id, finance.id, support.id].includes(row.id)).map(row => [row.role, row.isYou]), [['SUPER', true], ['FINANCE', false], ['SUPPORT', false]]);
+    assert.deepEqual(Object.keys(team[0]).sort(), ['email', 'fullName', 'id', 'isYou', 'role']);
+
+    // Adding: an existing, verified account, with a reason.
+    await call('POST', '', superA.token, { email: newcomer.email, role: 'SUPPORT', reason: 'no' }, 400);
+    await call('POST', '', superA.token, { email: newcomer.email, role: 'OWNER', reason: 'Unknown role' }, 400);
+    await call('POST', '', superA.token, { email: newcomer.email, role: 'SUPPORT', reason: 'Extra field', isPlatformAdmin: true }, 400);
+    assert.match(String((await call('POST', '', superA.token, { email: 'nobody-' + suffix + '@example.com', role: 'SUPPORT', reason: 'No such account' }, 404)).message), /must create an account first/);
+    assert.equal(await prisma.user.count({ where: { email: 'nobody-' + suffix + '@example.com' } }), 0, 'adding never creates an account');
+    assert.match(String((await call('POST', '', superA.token, { email: unverified.email, role: 'SUPPORT', reason: 'Unverified address' }, 409)).message), /has not verified its email/);
+    await get('/admin/me', newcomer.token, 403);
+    const added = await call('POST', '', superA.token, { email: newcomer.email.toUpperCase(), role: 'SUPPORT', reason: 'New support hire' });
+    assert.deepEqual([added.summary, added.role], ['Added ' + newcomer.email + ' as Support', 'SUPPORT']);
+    assert.equal((await get('/admin/me', newcomer.token)).role, 'SUPPORT', 'access starts at once, on the same session');
+    await get('/support/inbox', newcomer.token);
+    assert.match(String((await call('POST', '', superA.token, { email: newcomer.email, role: 'SUPPORT', reason: 'Same again' }, 409)).message), /already has the Support role/);
+
+    // Changing a role
+    const raised = await call('PATCH', '/' + newcomer.id, superA.token, { role: 'FINANCE', reason: 'Now handles billing' });
+    assert.equal(raised.summary, 'Changed ' + newcomer.email + ' from Support to Finance');
+    assert.equal((await get('/admin/me', newcomer.token)).canChangePlans, true);
+    await call('PATCH', '/' + unverified.id, superA.token, { role: 'FINANCE', reason: 'Not an admin' }, 404);
+    await call('PATCH', '/' + randomUUID(), superA.token, { role: 'FINANCE', reason: 'No such person' }, 404);
+
+    // Nobody edits their own access, and the last super admin stays.
+    for (const [method, path, body] of [['PATCH', '/' + superA.id, { role: 'SUPPORT', reason: 'Stepping down' }], ['POST', '/' + superA.id + '/remove', { reason: 'Leaving' }]]) {
+      assert.match(String((await call(method, path, superA.token, body, 409)).message), /your own admin access/);
+    }
+    const second = await call('PATCH', '/' + newcomer.id, superA.token, { role: 'SUPER', reason: 'Second super admin' });
+    assert.equal(second.role, 'SUPER');
+    await call('PATCH', '/' + superA.id, newcomer.token, { role: 'FINANCE', reason: 'Handing over' });
+    assert.match(String((await call('POST', '/' + newcomer.id + '/remove', superA.token, { reason: 'No longer super' }, 403)).message), /do not have access/);
+    assert.match(String((await call('PATCH', '/' + newcomer.id, newcomer.token, { role: 'FINANCE', reason: 'Last one stepping down' }, 409)).message), /your own admin access/);
+    assert.equal(await prisma.user.count({ where: { adminRole: 'SUPER' } }), 1, 'exactly one super admin remains');
+    await prisma.user.update({ where: { id: superA.id }, data: { adminRole: 'SUPER' } });
+
+    // Removing: access ends on the very next request, support inbox included.
+    await call('POST', '/' + newcomer.id + '/remove', superA.token, { reason: 'x' }, 400);
+    const removed = await call('POST', '/' + newcomer.id + '/remove', superA.token, { reason: 'Left the company' });
+    assert.equal(removed.summary, 'Removed admin access from ' + newcomer.email + ' (was Super admin)');
+    await get('/admin/me', newcomer.token, 403);
+    await get('/admin/plans', newcomer.token, 403);
+    await get('/support/inbox', newcomer.token, 403);
+    const after = await prisma.user.findUnique({ where: { id: newcomer.id }, select: { adminRole: true, isPlatformAdmin: true } });
+    assert.deepEqual(after, { adminRole: null, isPlatformAdmin: false });
+    await call('POST', '/' + newcomer.id + '/remove', superA.token, { reason: 'Already removed' }, 404);
+
+    // Everything is in the admin log with who and why.
+    const log = await prisma.adminAuditLog.findMany({ where: { targetId: newcomer.id, action: { startsWith: 'admins.' } }, orderBy: { createdAt: 'asc' } });
+    assert.deepEqual(log.map(entry => [entry.action, entry.before.role, entry.after.role, entry.reason]), [
+      ['admins.add', null, 'SUPPORT', 'New support hire'], ['admins.role', 'SUPPORT', 'FINANCE', 'Now handles billing'],
+      ['admins.role', 'FINANCE', 'SUPER', 'Second super admin'], ['admins.remove', 'SUPER', null, 'Left the company'],
+    ]);
+    assert.ok(log.every(entry => entry.adminEmail === superA.email));
+  } finally {
+    await prisma.user.updateMany({ where: { id: { in: [superA.id, finance.id, support.id, newcomer.id] } }, data: { adminRole: null, isPlatformAdmin: false } });
+    await prisma.user.updateMany({ where: { id: { in: others.map(user => user.id) } }, data: { adminRole: 'SUPER' } });
+  }
+});

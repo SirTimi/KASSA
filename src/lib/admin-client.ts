@@ -2,7 +2,7 @@
 import { kassaSend } from "@/lib/kassa-client";
 
 export type AdminRole = "SUPPORT" | "FINANCE" | "SUPER";
-export type AdminMe = { email: string; fullName: string; role: AdminRole; canChangePlans: boolean };
+export type AdminMe = { email: string; fullName: string; role: AdminRole; canChangePlans: boolean; canManageAdmins: boolean };
 export type PlanFeature = "customers" | "reports" | "grossProfit" | "dataExport";
 export const PLAN_FEATURES: { key: PlanFeature; label: string }[] = [
   { key: "customers", label: "Customers" }, { key: "reports", label: "Reports" },
@@ -61,6 +61,19 @@ export const adminBusiness = (id: string) => adminGet<AdminBusiness>("businesses
 export function grantAdminPlan(businessId: string, payload: { tier: string; days: number; reason: string }) {
   return kassaSend<{ summary: string; periodStart: string; periodEnd: string; extended: boolean }>("POST", "/api/admin/businesses/" + encodeURIComponent(businessId) + "/grant-plan", payload);
 }
+
+export const ADMIN_ROLE_NAMES: Record<AdminRole, string> = { SUPPORT: "Support", FINANCE: "Finance", SUPER: "Super admin" };
+export const ADMIN_ROLE_POWERS: Record<AdminRole, string> = {
+  SUPPORT: "Sees the panel and answers support. Cannot change anything.",
+  FINANCE: "Also changes plans and pricing, and grants plans.",
+  SUPER: "Also adds, changes and removes administrators.",
+};
+export type AdminMember = { id: string; email: string; fullName: string; role: AdminRole; isYou: boolean };
+type TeamChange = { summary: string };
+export const adminTeam = () => adminGet<AdminMember[]>("admins");
+export const addAdmin = (payload: { email: string; role: AdminRole; reason: string }) => kassaSend<TeamChange>("POST", "/api/admin/admins", payload);
+export const changeAdminRole = (id: string, payload: { role: AdminRole; reason: string }) => kassaSend<TeamChange>("PATCH", "/api/admin/admins/" + encodeURIComponent(id), payload);
+export const removeAdmin = (id: string, payload: { reason: string }) => kassaSend<TeamChange>("POST", "/api/admin/admins/" + encodeURIComponent(id) + "/remove", payload);
 
 export const naira = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 });
 /** The price a business pays for a plan and period under the given settings. Mirrors the server's sum. */
