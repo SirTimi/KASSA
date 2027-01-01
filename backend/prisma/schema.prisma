@@ -73,6 +73,15 @@ model User {
   // Admin panel role: SUPPORT, FINANCE or SUPER. Null for everyone else.
   adminRole       String?              @db.VarChar(12)
   adminActions    AdminAuditLog[]
+  // Two-step sign-in for the admin panel. Secrets are stored encrypted.
+  adminTotpSecret        String?   @db.VarChar(200)
+  adminTotpPendingSecret String?   @db.VarChar(200)
+  adminTotpEnrolledAt    DateTime?
+  adminTotpLastStep      Int?
+  adminTotpFailedCount   Int       @default(0)
+  adminTotpLockedUntil   DateTime?
+  adminRecoveryCodes     AdminRecoveryCode[]
+  adminSessions          AdminSession[]
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
   memberships     BusinessMembership[]
@@ -564,6 +573,28 @@ model BillingSetting {
 }
 
 // Everything a platform administrator changes: who, what, when and why.
+model AdminRecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @db.Char(64)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AdminSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.Char(64)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
 model AdminAuditLog {
   id          String   @id @default(uuid()) @db.Uuid
   adminUserId String?  @db.Uuid

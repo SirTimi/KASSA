@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { forwardToBackend, sessionToken, unauthorized, upstreamError, validateJsonRequest } from "@/lib/kassa-server";
+import { adminSessionFrom, forwardToBackend, sessionToken, unauthorized, upstreamError, validateJsonRequest } from "@/lib/kassa-server";
 
 type Context = { params: Promise<{ segments?: string[] }> };
 
@@ -33,6 +33,8 @@ async function handle(request: NextRequest, context: Context, method: "GET" | "P
   try {
     const result = await forwardToBackend(path, {
       method, token, ...(method === "POST" ? { body } : {}),
+      // The inbox is part of the admin panel and needs its two-step session; a merchant's own thread does not.
+      ...(path.startsWith("/support/inbox") ? { adminSession: adminSessionFrom(request) } : {}),
     });
     const response = NextResponse.json(result.body, { status: result.status });
     response.headers.set("Cache-Control", "private, no-store");

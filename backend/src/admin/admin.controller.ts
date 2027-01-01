@@ -7,6 +7,7 @@ import { PAID_TIER_CODES } from '../subscription/plan-catalogue';
 import { MAX_GRANT_DAYS } from './plan-grant';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard';
 import { AdminService } from './admin.service';
+import { AdminSessionGuard } from './admin-session.guard';
 
 // The shape is checked here; the business rules (prices, limits, order of the
 // plans) are checked in plan-change.ts, which answers in plain words.
@@ -37,18 +38,15 @@ class RemoveAdminDto {
   @IsString() @MaxLength(500) reason!: string;
 }
 
-// Every route here re-checks the administrator's role on the server
+// Every route here needs a two-step code entered in this browser
+// (AdminSessionGuard) and re-checks the administrator's role on the server
 // (AdminService -> requireAdmin). A signed-in non-admin gets 403.
 @ApiTags('Admin')
 @ApiBearerAuth()
-@UseGuards(AccessTokenGuard)
+@UseGuards(AccessTokenGuard, AdminSessionGuard)
 @Controller('admin')
 export class AdminController {
   constructor(private readonly admin: AdminService) {}
-
-  @Get('me')
-  @ApiOperation({ summary: 'The signed-in administrator and role' })
-  me(@Req() req: AuthenticatedRequest) { return this.admin.me(req.userId); }
 
   @Get('plans')
   @ApiOperation({ summary: 'Plans, prices, limits, features and discounts as currently set' })
@@ -112,5 +110,13 @@ export class AdminController {
   @ApiOperation({ summary: 'Super admins: remove admin access, with a reason' })
   removeAdmin(@Req() req: AuthenticatedRequest, @Param('adminId', new ParseUUIDPipe()) adminId: string, @Body() body: RemoveAdminDto) {
     return this.admin.setAdminRole(req.userId, { id: adminId }, null, body.reason);
+  }
+
+  @Post('admins/:adminId/reset-two-step')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @ApiOperation({ summary: 'Super admins: clear another administrator\'s two-step sign-in so they can set it up again' })
+  resetTwoStep(@Req() req: AuthenticatedRequest, @Param('adminId', new ParseUUIDPipe()) adminId: string, @Body() body: RemoveAdminDto) {
+    return this.admin.resetTwoStep(req.userId, adminId, body.reason);
   }
 }

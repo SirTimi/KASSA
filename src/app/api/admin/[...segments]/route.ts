@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { forwardToBackend, sessionToken, unauthorized, upstreamError, validateJsonRequest } from "@/lib/kassa-server";
+import { adminSessionFrom, forwardToBackend, sessionToken, setAdminSession, unauthorized, upstreamError, validateJsonRequest } from "@/lib/kassa-server";
 
 type Context = { params: Promise<{ segments: string[] }> };
 
@@ -8,7 +8,10 @@ type Context = { params: Promise<{ segments: string[] }> };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Method = "GET" | "PATCH" | "POST";
 
+const TWO_STEP = ["setup", "confirm", "verify", "lock"];
+
 function resolvePath(segments: string[], method: Method): string | null {
+  if (segments.length === 2 && segments[0] === "two-step") return method === "POST" && TWO_STEP.includes(segments[1]) ? `two-step/${segments[1]}` : null;
   if (segments.length === 1) {
     if (method === "GET" && ["me", "plans", "audit-log", "businesses", "admins"].includes(segments[0])) return segments[0];
     if (method === "POST" && segments[0] === "admins") return "admins";
@@ -18,7 +21,7 @@ function resolvePath(segments: string[], method: Method): string | null {
   if (!UUID.test(segments[1])) return null;
   if (segments[0] === "admins") {
     if (method === "PATCH" && segments.length === 2) return `admins/${segments[1]}`;
-    if (method === "POST" && segments.length === 3 && segments[2] === "remove") return `admins/${segments[1]}/remove`;
+    if (method === "POST" && segments.length === 3 && ["remove", "reset-two-step"].includes(segments[2])) return `admins/${segments[1]}/${segments[2]}`;
     return null;
   }
   if (segments[0] !== "businesses") return null;
@@ -41,8 +44,16 @@ async function handler(request: NextRequest, context: Context, method: Method) {
   }
   try {
     const query = method === "GET" ? request.nextUrl.searchParams.toString() : "";
-    const result = await forwardToBackend(`/admin/${path}${query ? `?${query}` : ""}`, { method, token, ...(method !== "GET" ? { body } : {}) });
+    const result = await forwardToBackend(`/admin/${path}${query ? `?${query}` : ""}`, { method, token, adminSession: adminSessionFrom(request), ...(method !== "GET" ? { body } : {}) });
+    // A code was accepted: the session goes into a cookie scripts cannot read, never into the page.
+    let sessionToSet: string | null | undefined;
+    if (result.status === 200 && (path === "two-step/confirm" || path === "two-step/verify") && result.body && typeof result.body === "object") {
+      const { sessionToken: issued, ...rest } = result.body as Record<string, unknown>;
+      if (typeof issued === "string") { sessionToSet = issued; result.body = rest; }
+    }
+    if (path === "two-step/lock") sessionToSet = null;
     const response = NextResponse.json(result.body, { status: result.status });
+    if (sessionToSet !== undefined) setAdminSession(response, sessionToSet);
     response.headers.set("Cache-Control", "private, no-store");
     return response;
   } catch { return upstreamError(); }

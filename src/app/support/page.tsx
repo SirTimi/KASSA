@@ -17,6 +17,7 @@ type ThreadDetail = {
   messages: Message[];
 };
 
+const TWO_STEP_NEEDED = "The support inbox needs your two-step code. Open the admin panel, enter the code, then come back.";
 async function api<T>(path: string, body?: object): Promise<T> {
   const response = await fetch("/api/support/" + path, {
     method: body ? "POST" : "GET",
@@ -26,7 +27,9 @@ async function api<T>(path: string, body?: object): Promise<T> {
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(response.status === 403 ? "Only authorised KASSA platform support administrators can access this inbox."
+    const twoStep = payload?.code === "ADMIN_TWO_STEP_REQUIRED" || payload?.code === "ADMIN_TWO_STEP_SETUP";
+    throw new Error(twoStep ? TWO_STEP_NEEDED
+      : response.status === 403 ? "Only authorised KASSA platform support administrators can access this inbox."
       : response.status === 401 ? "Please sign in to KASSA before opening the support inbox."
       : payload?.message || "Could not reach the support service.");
   }
@@ -84,7 +87,8 @@ export default function SupportInbox() {
           <Link className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white" href="/dashboard">Dashboard</Link>
         </div>
       </div>
-      {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
+      {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}
+        {error === TWO_STEP_NEEDED && <> <Link className="font-semibold underline" href="/admin">Open the admin panel</Link></>}</div>}
       <div className="grid gap-4 md:grid-cols-[minmax(220px,1fr)_minmax(0,2fr)]">
         <section className="rounded-xl border border-gray-200 bg-white p-3" aria-label="Support conversations">
           <h2 className="mb-3 px-2 text-lg font-bold">Conversations ({threads.length})</h2>

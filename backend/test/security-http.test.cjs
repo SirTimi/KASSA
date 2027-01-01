@@ -32,9 +32,21 @@ const suffix = randomUUID();
 const qs = scope => '?' + new URLSearchParams(scope).toString();
 const scopeA = () => ({ businessId: businessA.id, branchId: branchA.id });
 const scopeB = () => ({ businessId: businessB.id, branchId: branchB.id });
+// Admin panel sessions by access token: requests made with that token also carry the two-step session.
+const adminSessions = new Map();
+/** Marks the admin as having set up two-step sign-in and entered a code, as the setup screen would. Returns the access token. */
+async function passTwoStep(userId, token) {
+  const { randomBytes, createHash } = require('node:crypto');
+  const session = randomBytes(32).toString('base64url');
+  await prisma.user.update({ where: { id: userId }, data: { adminTotpEnrolledAt: new Date() } });
+  await prisma.adminSession.create({ data: { userId, tokenHash: createHash('sha256').update(session).digest('hex'), expiresAt: new Date(Date.now() + 3600000) } });
+  adminSessions.set(token, session);
+  return token;
+}
 async function request(path, { method = 'GET', token, body } = {}) {
   const res = await fetch(origin + '/api/v1' + path, {
-    method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(adminSessions.has(token) ? { 'x-kassa-admin-session': adminSessions.get(token) } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(15000),
   });
   return { status: res.status, data: await res.json().catch(() => null) };
@@ -1548,7 +1560,7 @@ test('admin panel: roles are enforced, plan changes need a reason, are logged, a
   const admin = async (name, role) => {
     const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4),
       ...(role ? { adminRole: role, isPlatformAdmin: true } : {}) } });
-    return tokenFor(user.id);
+    return role ? passTwoStep(user.id, tokenFor(user.id)) : tokenFor(user.id);
   };
   const support = await admin('admin-support', 'SUPPORT'), finance = await admin('admin-finance', 'FINANCE'), nobody = await admin('not-an-admin', null);
   const owner = await ownerAToken();
@@ -1691,7 +1703,7 @@ test('admin panel: businesses can be found, and a plan is granted or extended by
   const { hash } = require('bcryptjs');
   const admin = async (name, role) => {
     const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4), adminRole: role, isPlatformAdmin: true } });
-    return tokenFor(user.id);
+    return passTwoStep(user.id, tokenFor(user.id));
   };
   const support = await admin('grant-support', 'SUPPORT'), finance = await admin('grant-finance', 'FINANCE');
   const owner = await ownerAToken();
@@ -1777,7 +1789,7 @@ test('admin panel: only a super admin manages administrators; changes need a rea
     const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4), ...data } });
     return { id: user.id, email: user.email, token: await tokenFor(user.id) };
   };
-  const admin = (name, role) => make(name, { adminRole: role, isPlatformAdmin: true });
+  const admin = async (name, role) => { const made = await make(name, { adminRole: role, isPlatformAdmin: true }); await passTwoStep(made.id, made.token); return made; };
   const superA = await admin('team-super-a', 'SUPER'), finance = await admin('team-finance', 'FINANCE'), support = await admin('team-support', 'SUPPORT');
   const newcomer = await make('team-newcomer', { emailVerificationRequired: true, emailVerifiedAt: new Date() });
   const unverified = await make('team-unverified', { emailVerificationRequired: true });
@@ -1799,7 +1811,7 @@ test('admin panel: only a super admin manages administrators; changes need a rea
     assert.deepEqual([(await get('/admin/me', superA.token)).canManageAdmins, (await get('/admin/me', finance.token)).canManageAdmins], [true, false]);
     const team = await get('/admin/admins', superA.token);
     assert.deepEqual(team.filter(row => [superA.id, finance.id, support.id].includes(row.id)).map(row => [row.role, row.isYou]), [['SUPER', true], ['FINANCE', false], ['SUPPORT', false]]);
-    assert.deepEqual(Object.keys(team[0]).sort(), ['email', 'fullName', 'id', 'isYou', 'role']);
+    assert.deepEqual(Object.keys(team[0]).sort(), ['email', 'fullName', 'id', 'isYou', 'role', 'twoStep']);
 
     // Adding: an existing, verified account, with a reason.
     await call('POST', '', superA.token, { email: newcomer.email, role: 'SUPPORT', reason: 'no' }, 400);
@@ -1812,6 +1824,8 @@ test('admin panel: only a super admin manages administrators; changes need a rea
     const added = await call('POST', '', superA.token, { email: newcomer.email.toUpperCase(), role: 'SUPPORT', reason: 'New support hire' });
     assert.deepEqual([added.summary, added.role], ['Added ' + newcomer.email + ' as Support', 'SUPPORT']);
     assert.equal((await get('/admin/me', newcomer.token)).role, 'SUPPORT', 'access starts at once, on the same session');
+    assert.equal((await get('/support/inbox', newcomer.token, 403)).code, 'ADMIN_TWO_STEP_SETUP', 'a new admin must set up two-step sign-in first');
+    await passTwoStep(newcomer.id, newcomer.token);
     await get('/support/inbox', newcomer.token);
     assert.match(String((await call('POST', '', superA.token, { email: newcomer.email, role: 'SUPPORT', reason: 'Same again' }, 409)).message), /already has the Support role/);
 
@@ -1843,6 +1857,8 @@ test('admin panel: only a super admin manages administrators; changes need a rea
     await get('/support/inbox', newcomer.token, 403);
     const after = await prisma.user.findUnique({ where: { id: newcomer.id }, select: { adminRole: true, isPlatformAdmin: true } });
     assert.deepEqual(after, { adminRole: null, isPlatformAdmin: false });
+    const left = await prisma.user.findUnique({ where: { id: newcomer.id }, select: { adminTotpEnrolledAt: true, _count: { select: { adminSessions: true, adminRecoveryCodes: true } } } });
+    assert.deepEqual(left, { adminTotpEnrolledAt: null, _count: { adminSessions: 0, adminRecoveryCodes: 0 } }, 'removal clears two-step sign-in and open panel sessions');
     await call('POST', '/' + newcomer.id + '/remove', superA.token, { reason: 'Already removed' }, 404);
 
     // Everything is in the admin log with who and why.
@@ -1855,5 +1871,138 @@ test('admin panel: only a super admin manages administrators; changes need a rea
   } finally {
     await prisma.user.updateMany({ where: { id: { in: [superA.id, finance.id, support.id, newcomer.id] } }, data: { adminRole: null, isPlatformAdmin: false } });
     await prisma.user.updateMany({ where: { id: { in: others.map(user => user.id) } }, data: { adminRole: 'SUPER' } });
+  }
+});
+
+test('admin two-step sign-in: the panel and the support inbox stay shut until a code is set up and entered in this browser', async () => {
+  const { hash } = require('bcryptjs');
+  const totp = require('../src/admin/totp');
+  const { TwoStepService } = require('../src/admin/two-step.service');
+  const make = async (name, role) => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4), ...(role ? { adminRole: role, isPlatformAdmin: true } : {}) } });
+    return { id: user.id, email: user.email, token: tokenFor(user.id) };
+  };
+  // Requests with an explicit two-step session (or none), independent of the helper used by the other tests.
+  const call = async (path, person, { session, body, method } = {}) => {
+    const res = await fetch(origin + '/api/v1' + path, { method: method ?? (body ? 'POST' : 'GET'),
+      headers: { Authorization: 'Bearer ' + person.token, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(session ? { 'x-kassa-admin-session': session } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+  const row = id => prisma.user.findUnique({ where: { id }, select: { adminTotpSecret: true, adminTotpPendingSecret: true, adminTotpEnrolledAt: true, adminTotpLastStep: true, adminTotpFailedCount: true, adminTotpLockedUntil: true } });
+  const ada = await make('twostep-ada', 'FINANCE'), outsider = await make('twostep-outsider', null);
+
+  // Before setup: the role alone opens nothing.
+  assert.deepEqual((await call('/admin/me', ada)).data.twoStep, { enrolled: false, verified: false });
+  for (const path of ['/admin/plans', '/admin/businesses', '/admin/audit-log', '/support/inbox']) {
+    const shut = await call(path, ada);
+    assert.deepEqual([shut.status, shut.data.code], [403, 'ADMIN_TWO_STEP_SETUP'], path);
+  }
+  assert.equal((await call('/admin/two-step/verify', ada, { body: { code: '123456' } })).data.code, 'ADMIN_TWO_STEP_SETUP');
+  for (const path of ['/admin/two-step/setup', '/admin/two-step/confirm', '/admin/two-step/verify']) {
+    assert.equal((await call(path, outsider, { body: { code: '123456' } })).status, 403, 'not for non-admins: ' + path);
+  }
+
+  // Setup: nothing is switched on until a code proves the app has the secret.
+  const begun = (await call('/admin/two-step/setup', ada, { body: {} })).data;
+  assert.match(begun.secret, /^[A-Z2-7]{32}$/);
+  assert.ok(begun.otpauthUrl.includes('secret=' + begun.secret) && begun.otpauthUrl.includes(encodeURIComponent(ada.email)));
+  const stored = await row(ada.id);
+  assert.ok(stored.adminTotpPendingSecret.startsWith('v1.') && !stored.adminTotpPendingSecret.includes(begun.secret), 'the secret is stored encrypted');
+  assert.deepEqual([stored.adminTotpSecret, stored.adminTotpEnrolledAt], [null, null]);
+  assert.equal((await call('/admin/two-step/confirm', ada, { body: { code: '000000' } })).status, 400);
+  assert.equal((await call('/admin/plans', ada)).data.code, 'ADMIN_TWO_STEP_SETUP');
+  const step = totp.stepAt(Date.now());
+  const confirmed = await call('/admin/two-step/confirm', ada, { body: { code: totp.totpCode(begun.secret, step) } });
+  assert.equal(confirmed.status, 200);
+  const { sessionToken, recoveryCodes } = confirmed.data;
+  assert.equal(recoveryCodes.length, 10);
+  assert.ok(recoveryCodes.every(code => /^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(code)) && new Set(recoveryCodes).size === 10);
+  const hashes = await prisma.adminRecoveryCode.findMany({ where: { userId: ada.id } });
+  assert.ok(hashes.length === 10 && hashes.every(item => /^[0-9a-f]{64}$/.test(item.codeHash) && !recoveryCodes.includes(item.codeHash)), 'only hashes of recovery codes are kept');
+  assert.equal(await prisma.adminAuditLog.count({ where: { action: 'two-step.setup', targetId: ada.id } }), 1);
+
+  // The session from the code opens the panel; without it, or with someone else's, it stays shut.
+  assert.deepEqual((await call('/admin/me', ada, { session: sessionToken })).data.twoStep, { enrolled: true, verified: true });
+  assert.equal((await call('/admin/plans', ada, { session: sessionToken })).status, 200);
+  assert.equal((await call('/support/inbox', ada, { session: sessionToken })).status, 200);
+  assert.deepEqual((await call('/admin/me', ada)).data.twoStep, { enrolled: true, verified: false });
+  for (const session of [undefined, 'x'.repeat(43), sessionToken.slice(0, -1) + (sessionToken.endsWith('A') ? 'B' : 'A')]) {
+    const shut = await call('/admin/plans', ada, { session });
+    assert.deepEqual([shut.status, shut.data.code], [403, 'ADMIN_TWO_STEP_REQUIRED']);
+  }
+  const bo = await make('twostep-bo', 'SUPER');
+  await passTwoStep(bo.id, bo.token);
+  assert.equal((await call('/admin/plans', bo, { session: sessionToken })).data.code, 'ADMIN_TWO_STEP_REQUIRED', 'a session only works for the admin it was given to');
+  assert.equal((await call('/admin/plans', outsider, { session: sessionToken })).status, 403);
+  assert.equal((await call('/admin/two-step/setup', ada, { body: {} })).status, 409, 'setup cannot be run again over a working one');
+
+  // Entering a code later: the used code is refused, the next one works, a recovery code works once.
+  const replay = await call('/admin/two-step/verify', ada, { body: { code: totp.totpCode(begun.secret, step) } });
+  assert.equal(replay.status, 400, 'a code that was already used is refused');
+  const next = await call('/admin/two-step/verify', ada, { body: { code: totp.totpCode(begun.secret, step + 1) } });
+  assert.deepEqual([next.status, next.data.recoveryCodesLeft], [200, null]);
+  assert.equal((await call('/admin/plans', ada, { session: next.data.sessionToken })).status, 200);
+  const byRecovery = await call('/admin/two-step/verify', ada, { body: { code: recoveryCodes[0].toLowerCase().replace('-', ' ') } });
+  assert.deepEqual([byRecovery.status, byRecovery.data.recoveryCodesLeft], [200, 9]);
+  assert.equal((await call('/admin/two-step/verify', ada, { body: { code: recoveryCodes[0] } })).status, 400, 'a recovery code works once');
+  assert.equal(await prisma.adminAuditLog.count({ where: { action: 'two-step.recovery-code', targetId: ada.id } }), 1);
+
+  // A session ends when it expires or when the admin locks the panel.
+  const { createHash } = require('node:crypto');
+  await prisma.adminSession.updateMany({ where: { tokenHash: createHash('sha256').update(sessionToken).digest('hex') }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  assert.equal((await call('/admin/plans', ada, { session: sessionToken })).data.code, 'ADMIN_TWO_STEP_REQUIRED');
+  assert.equal((await call('/admin/two-step/lock', ada, { session: next.data.sessionToken, body: {} })).status, 200);
+  assert.equal((await call('/admin/plans', ada, { session: next.data.sessionToken })).data.code, 'ADMIN_TWO_STEP_REQUIRED');
+
+  // Guessing: five wrong codes lock it for fifteen minutes, even for the right code.
+  const cy = await make('twostep-cy', 'SUPPORT');
+  const cySecret = totp.newTotpSecret();
+  await prisma.user.update({ where: { id: cy.id }, data: { adminTotpSecret: totp.sealSecret(cySecret), adminTotpEnrolledAt: new Date() } });
+  for (let i = 1; i <= 4; i++) assert.equal((await call('/admin/two-step/verify', cy, { body: { code: i % 2 ? '000000' : 'AAAAA-BBBBB' } })).status, 400);
+  assert.equal((await row(cy.id)).adminTotpFailedCount, 4);
+  const fifth = await call('/admin/two-step/verify', cy, { body: { code: '111111' } });
+  assert.deepEqual([fifth.status, /15 minutes/.test(fifth.data.message)], [429, true]);
+  const right = await call('/admin/two-step/verify', cy, { body: { code: totp.totpCode(cySecret, totp.stepAt(Date.now())) } });
+  assert.equal(right.status, 429, 'locked: the right code is refused too');
+  assert.ok((await row(cy.id)).adminTotpLockedUntil > new Date(Date.now() + 14 * 60000));
+  assert.equal(await prisma.adminAuditLog.count({ where: { action: 'two-step.locked', targetId: cy.id } }), 1);
+  await prisma.user.update({ where: { id: cy.id }, data: { adminTotpLockedUntil: new Date(Date.now() - 1000) } });
+  assert.equal((await call('/admin/two-step/verify', cy, { body: { code: totp.totpCode(cySecret, totp.stepAt(Date.now())) } })).status, 200, 'after the lock the right code works');
+
+  // A super admin can reset someone else's; never their own; other roles cannot.
+  const reset = (person, targetId, reason) => call('/admin/admins/' + targetId + '/reset-two-step', person, { session: adminSessions.get(person.token), body: { reason } });
+  assert.equal((await reset({ ...ada, token: await passTwoStep(ada.id, ada.token) }, cy.id, 'Finance trying')).status, 403);
+  assert.equal((await reset(bo, bo.id, 'Resetting my own')).status, 409);
+  assert.equal((await reset(bo, cy.id, 'no')).status, 400);
+  assert.equal((await reset(bo, outsider.id, 'Not an admin')).status, 404);
+  const done = await reset(bo, cy.id, 'Lost phone, identity confirmed on a call');
+  assert.deepEqual([done.status, done.data.summary], [200, 'Reset two-step sign-in for ' + cy.email]);
+  assert.deepEqual(await row(cy.id), { adminTotpSecret: null, adminTotpPendingSecret: null, adminTotpEnrolledAt: null, adminTotpLastStep: null, adminTotpFailedCount: 0, adminTotpLockedUntil: null });
+  assert.equal(await prisma.adminSession.count({ where: { userId: cy.id } }), 0);
+  assert.deepEqual((await call('/admin/me', cy)).data.twoStep, { enrolled: false, verified: false });
+  assert.equal((await reset(bo, cy.id, 'Nothing to reset now')).status, 409);
+
+  // Emergency reset from the environment: once for each distinct value.
+  const service = app.get(TwoStepService);
+  const kept = process.env.KASSA_RESET_ADMIN_TWO_STEP;
+  try {
+    process.env.KASSA_RESET_ADMIN_TWO_STEP = outsider.email;
+    await service.onModuleInit();
+    process.env.KASSA_RESET_ADMIN_TWO_STEP = ada.email.toUpperCase() + '#1';
+    await service.onModuleInit();
+    assert.equal((await row(ada.id)).adminTotpEnrolledAt, null);
+    assert.equal(await prisma.adminSession.count({ where: { userId: ada.id } }) + await prisma.adminRecoveryCode.count({ where: { userId: ada.id } }), 0);
+    await prisma.user.update({ where: { id: ada.id }, data: { adminTotpEnrolledAt: new Date() } });
+    await service.onModuleInit();
+    assert.notEqual((await row(ada.id)).adminTotpEnrolledAt, null, 'the same value does not reset a fresh setup');
+    process.env.KASSA_RESET_ADMIN_TWO_STEP = ada.email + '#2';
+    await service.onModuleInit();
+    assert.equal((await row(ada.id)).adminTotpEnrolledAt, null);
+    assert.equal(await prisma.adminAuditLog.count({ where: { action: 'two-step.env-reset', targetId: ada.id } }), 2);
+    assert.equal(await prisma.adminAuditLog.count({ where: { action: 'two-step.env-reset', targetId: outsider.id } }), 0);
+  } finally {
+    if (kept === undefined) delete process.env.KASSA_RESET_ADMIN_TWO_STEP; else process.env.KASSA_RESET_ADMIN_TWO_STEP = kept;
+    await prisma.user.updateMany({ where: { id: { in: [ada.id, bo.id, cy.id] } }, data: { adminRole: null, isPlatformAdmin: false } });
   }
 });

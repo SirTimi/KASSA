@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  addAdmin, adminTeam, ADMIN_ROLE_NAMES, ADMIN_ROLE_POWERS, changeAdminRole, removeAdmin, AdminAccessError, type AdminMember, type AdminRole,
+  addAdmin, adminTeam, ADMIN_ROLE_NAMES, ADMIN_ROLE_POWERS, changeAdminRole, removeAdmin, resetAdminTwoStep, AdminAccessError, type AdminMember, type AdminRole,
 } from "@/lib/admin-client";
 
 const roles: AdminRole[] = ["SUPPORT", "FINANCE", "SUPER"];
@@ -55,6 +55,13 @@ export default function AdminTeamPage() {
     void run(() => removeAdmin(member.id, { reason: editing.reason.trim() }), setEditError, () => setEditing(null));
   };
 
+  const resetTwoStep = (member: AdminMember) => {
+    if (!editing) return;
+    const problem = needReason(editing.reason);
+    if (problem) { setEditError(problem); return; }
+    void run(() => resetAdminTwoStep(member.id, { reason: editing.reason.trim() }), setEditError, () => setEditing(null));
+  };
+
   return <>
     <h1 className="text-2xl font-bold">Administrators</h1>
     <p className="mt-1 max-w-3xl text-sm text-gray-600">People who can open this panel. A change takes effect the next time they do anything, without signing them out. You cannot change your own access.</p>
@@ -69,6 +76,7 @@ export default function AdminTeamPage() {
               <div className="min-w-0">
                 <p className="font-semibold">{member.fullName}{member.isYou && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs font-semibold text-gray-600">You</span>}</p>
                 <p className="break-all text-sm text-gray-600">{member.email}</p>
+                <p className={"text-xs " + (member.twoStep ? "text-gray-500" : "font-semibold text-amber-700")}>{member.twoStep ? "Two-step sign-in is on" : "Has not set up two-step sign-in yet, so cannot open the panel"}</p>
               </div>
               <div className="flex items-center gap-3">
                 <span className="text-sm font-semibold text-emerald-800">{ADMIN_ROLE_NAMES[member.role]}</span>
@@ -93,6 +101,8 @@ export default function AdminTeamPage() {
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" disabled={busy} onClick={() => saveRole(member)} className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Save role</button>
                 <button type="button" disabled={busy} onClick={() => remove(member)} className="rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-800 disabled:opacity-50">{editing.confirmRemove ? "Yes, remove access" : "Remove access"}</button>
+                {member.twoStep && <button type="button" disabled={busy} onClick={() => resetTwoStep(member)} title="For a lost phone: they set it up again on their next visit"
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 disabled:opacity-50">Reset two-step sign-in</button>}
                 <button type="button" disabled={busy} onClick={() => { setEditing(null); setEditError(""); }} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 disabled:opacity-50">Cancel</button>
               </div>
               {editError && <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{editError}</div>}

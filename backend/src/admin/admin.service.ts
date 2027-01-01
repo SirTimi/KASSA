@@ -5,6 +5,7 @@ import { buildCatalogue, entitlementOf, forgetCatalogue, loadCatalogue, type Tie
 import { businessEntitlement, entitlementDomain, PAID_PLAN_CODES } from '../subscription/subscription-access';
 import { isAdminRole, requireAdmin, roleAtLeast, type Admin, type AdminRole } from './admin-access';
 import { ROLE_NAMES, teamChangeProblem } from './admin-team';
+import { clearTwoStep } from './two-step.service';
 import { checkPlanSettings, describePlanChange, type PlanSettings } from './plan-change';
 import { grantDay, grantPeriod, isPaidTier, MAX_GRANT_DAYS } from './plan-grant';
 
@@ -253,11 +254,11 @@ export class AdminService implements OnModuleInit {
     const me = await requireAdmin(this.prisma, userId, 'SUPER');
     const rows = await this.prisma.user.findMany({
       where: { adminRole: { not: null } }, orderBy: { email: 'asc' },
-      select: { id: true, email: true, fullName: true, adminRole: true },
+      select: { id: true, email: true, fullName: true, adminRole: true, adminTotpEnrolledAt: true },
     });
     const rank = (role: string | null) => isAdminRole(role) ? ['SUPER', 'FINANCE', 'SUPPORT'].indexOf(role) : 9;
     return rows.filter(row => isAdminRole(row.adminRole)).sort((a, b) => rank(a.adminRole) - rank(b.adminRole))
-      .map(row => ({ id: row.id, email: row.email, fullName: row.fullName, role: row.adminRole as AdminRole, isYou: row.id === me.id }));
+      .map(row => ({ id: row.id, email: row.email, fullName: row.fullName, role: row.adminRole as AdminRole, isYou: row.id === me.id, twoStep: !!row.adminTotpEnrolledAt }));
   }
 
   /**
@@ -289,6 +290,8 @@ export class AdminService implements OnModuleInit {
         if (problem) throw new ConflictException(problem);
         const before = isAdminRole(person.adminRole) ? person.adminRole : null;
         await tx.user.update({ where: { id: person.id }, data: { adminRole: next, isPlatformAdmin: next !== null } });
+        // Someone who is no longer an administrator keeps no authenticator link or open panel session.
+        if (next === null) await clearTwoStep(tx, person.id);
         const summary = next === null ? 'Removed admin access from ' + person.email + ' (was ' + ROLE_NAMES[before!] + ')'
           : before === null ? 'Added ' + person.email + ' as ' + ROLE_NAMES[next]
           : 'Changed ' + person.email + ' from ' + ROLE_NAMES[before] + ' to ' + ROLE_NAMES[next];
@@ -302,5 +305,26 @@ export class AdminService implements OnModuleInit {
       if ((cause as { code?: string })?.code === 'P2034') throw new ConflictException('Administrators were changed at the same time. Reload and try again.');
       throw cause;
     }
+  }
+
+  /**
+   * Super admins: clear another administrator's two-step sign-in (lost phone and no recovery codes).
+   * Their open panel sessions end and they set it up again on their next visit.
+   */
+  async resetTwoStep(userId: string, targetId: string, reasonInput: unknown) {
+    const me = await requireAdmin(this.prisma, userId, 'SUPER');
+    const reason = typeof reasonInput === 'string' ? reasonInput.trim() : '';
+    if (reason.length < 5 || reason.length > 500) throw new BadRequestException('Give a reason for this reset (5 to 500 characters). It is kept in the admin log.');
+    // Resetting your own would let anyone sitting at your open panel remove the second step.
+    if (targetId === me.id) throw new ConflictException('You cannot reset your own two-step sign-in. Ask another super admin.');
+    const person = await this.prisma.user.findUnique({ where: { id: targetId }, select: { id: true, email: true, adminRole: true, adminTotpEnrolledAt: true } });
+    if (!person || !isAdminRole(person.adminRole)) throw new NotFoundException('Administrator not found.');
+    if (!person.adminTotpEnrolledAt) throw new ConflictException('That administrator has not set up two-step sign-in yet.');
+    const summary = 'Reset two-step sign-in for ' + person.email;
+    await this.prisma.$transaction(async tx => {
+      await clearTwoStep(tx, person.id);
+      await tx.adminAuditLog.create({ data: { adminUserId: me.id, adminEmail: me.email, action: 'two-step.reset', targetType: 'user', targetId: person.id, summary, reason } });
+    });
+    return { summary };
   }
 }

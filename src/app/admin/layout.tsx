@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { adminMe, AdminAccessError, type AdminMe } from "@/lib/admin-client";
+import { adminMe, AdminAccessError, lockAdminPanel, type AdminMe } from "@/lib/admin-client";
+import { TwoStepPrompt, TwoStepSetup } from "@/components/admin/TwoStepGate";
 
 const roleNames: Record<AdminMe["role"], string> = { SUPPORT: "Support", FINANCE: "Finance", SUPER: "Super admin" };
 const pages = [
@@ -24,20 +25,17 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<AdminMe | null>(null);
   const [problem, setProblem] = useState<{ message: string; signedOut: boolean } | null>(null);
 
-  useEffect(() => {
-    let current = true;
-    adminMe().then(result => { if (current) setMe(result); }).catch(cause => {
-      if (!current) return;
-      const status = cause instanceof AdminAccessError ? cause.status : 0;
-      setProblem({
-        signedOut: status === 401,
-        message: status === 401 ? "Sign in to KASSA with your administrator account to open the admin panel."
-          : status === 403 ? "This account is not a KASSA administrator."
-          : cause instanceof Error ? cause.message : "The admin panel could not be loaded.",
-      });
+  const load = useCallback(() => adminMe().then(result => { setMe(result); setProblem(null); }).catch(cause => {
+    const status = cause instanceof AdminAccessError ? cause.status : 0;
+    setProblem({
+      signedOut: status === 401,
+      message: status === 401 ? "Sign in to KASSA with your administrator account to open the admin panel."
+        : status === 403 ? "This account is not a KASSA administrator."
+        : cause instanceof Error ? cause.message : "The admin panel could not be loaded.",
     });
-    return () => { current = false; };
-  }, []);
+  }), []);
+  useEffect(() => { void load(); }, [load]);
+  const lock = () => { void lockAdminPanel().catch(() => null).then(load); };
 
   if (problem) return <main className="flex min-h-screen items-center justify-center bg-[#F8FAF9] p-6 text-[#172923]">
     <div className="max-w-md rounded-xl border border-gray-200 bg-white p-6 text-center">
@@ -47,6 +45,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         href={problem.signedOut ? "/login" : "/dashboard"}>{problem.signedOut ? "Sign in" : "Back to dashboard"}</Link>
     </div>
   </main>;
+  // The second lock: nothing of the panel is drawn, and the API serves nothing, until a code has been entered in this browser.
+  if (me && !me.twoStep.enrolled) return <TwoStepSetup email={me.email} onDone={() => void load()}/>;
+  if (me && !me.twoStep.verified) return <TwoStepPrompt email={me.email} onDone={() => void load()}/>;
   if (!me) return <main className="flex min-h-screen items-center justify-center bg-[#F8FAF9] text-sm text-gray-600"><p role="status">Loading the admin panel…</p></main>;
 
   return <div className="min-h-screen bg-[#F8FAF9] text-[#172923]">
@@ -59,7 +60,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
               className={"rounded-lg px-3 py-1.5 text-sm font-semibold " + (isCurrent(pathname, page.href) ? "bg-emerald-800 text-white" : "text-gray-700 hover:bg-gray-100")}>{page.label}</Link>)}
           </nav>
         </div>
-        <p className="text-xs text-gray-600">{me.email} · <span className="font-semibold text-emerald-800">{roleNames[me.role]}</span></p>
+        <p className="flex items-center gap-3 text-xs text-gray-600"><span>{me.email} · <span className="font-semibold text-emerald-800">{roleNames[me.role]}</span></span>
+          <button type="button" onClick={lock} className="rounded-lg border border-gray-300 px-2.5 py-1 font-semibold text-gray-700 hover:bg-gray-100">Lock panel</button></p>
       </div>
     </header>
     <main className="mx-auto max-w-6xl p-4 md:p-8">{children}</main>
