@@ -13,7 +13,7 @@ const TWO_STEP = ["setup", "confirm", "verify", "lock"];
 function resolvePath(segments: string[], method: Method): string | null {
   if (segments.length === 2 && segments[0] === "two-step") return method === "POST" && TWO_STEP.includes(segments[1]) ? `two-step/${segments[1]}` : null;
   if (segments.length === 1) {
-    if (method === "GET" && ["me", "plans", "audit-log", "businesses", "admins"].includes(segments[0])) return segments[0];
+    if (method === "GET" && ["me", "plans", "audit-log", "businesses", "admins", "stats", "payments", "users"].includes(segments[0])) return segments[0];
     if (method === "POST" && segments[0] === "admins") return "admins";
     if (method === "PATCH" && segments[0] === "plans") return "plans";
     return null;
@@ -24,6 +24,8 @@ function resolvePath(segments: string[], method: Method): string | null {
     if (method === "POST" && segments.length === 3 && ["remove", "reset-two-step"].includes(segments[2])) return `admins/${segments[1]}/${segments[2]}`;
     return null;
   }
+  if (segments[0] === "payments") return method === "POST" && segments.length === 3 && segments[2] === "recheck" ? `payments/${segments[1]}/recheck` : null;
+  if (segments[0] === "users") return method === "POST" && segments.length === 3 && ["suspend", "unsuspend"].includes(segments[2]) ? `users/${segments[1]}/${segments[2]}` : null;
   if (segments[0] !== "businesses") return null;
   if (method === "GET" && segments.length === 2) return `businesses/${segments[1]}`;
   if (method === "POST" && segments.length === 3 && segments[2] === "grant-plan") return `businesses/${segments[1]}/grant-plan`;

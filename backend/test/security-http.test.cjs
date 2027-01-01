@@ -60,7 +60,7 @@ const post = (path, token, body, status = 201) => expectStatus(path, { method: '
 const get = (path, token, status = 200) => expectStatus(path, { method: 'GET', token }, status);
 
 before(async () => {
-  app = await NestFactory.create(AppModule, { rawBody: true, logger: false, abortOnError: false });
+  app = await NestFactory.create(AppModule, { rawBody: true, logger: process.env.TEST_LOG ? ['error'] : false, abortOnError: false });
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   await app.listen(0, '127.0.0.1');
@@ -2005,4 +2005,160 @@ test('admin two-step sign-in: the panel and the support inbox stay shut until a 
     if (kept === undefined) delete process.env.KASSA_RESET_ADMIN_TWO_STEP; else process.env.KASSA_RESET_ADMIN_TWO_STEP = kept;
     await prisma.user.updateMany({ where: { id: { in: [ada.id, bo.id, cy.id] } }, data: { adminRole: null, isPlatformAdmin: false } });
   }
+});
+
+test('admin panel: payments list and re-check, accounts list and suspension, and dashboard figures that hold no business sales', async () => {
+  const { hash } = require('bcryptjs');
+  const make = async (name, data = {}) => {
+    const user = await prisma.user.create({ data: { email: name + '-' + suffix + '@example.com', fullName: name, passwordHash: await hash(password, 4), ...data } });
+    return { id: user.id, email: user.email, token: tokenFor(user.id) };
+  };
+  const admin = async (name, role) => { const made = await make(name, { adminRole: role, isPlatformAdmin: true }); await passTwoStep(made.id, made.token); return made; };
+  const boss = await admin('ops-super', 'SUPER'), finance = await admin('ops-finance', 'FINANCE'), support = await admin('ops-support', 'SUPPORT');
+  const owner = await make('ops-owner');
+  const shop = await post('/businesses/onboarding', owner.token, { businessName: 'Ops Shop ' + suffix, branches: [{ name: 'Main' }] });
+  const charge = (data) => prisma.subscriptionCharge.create({ data: { businessId: shop.id, planCode: 'starter_monthly', planName: 'Starter · Monthly', durationDays: 30, amountKobo: 200000,
+    reference: 'KSB-' + randomUUID(), status: 'PENDING', gatewayDomain: 'test', gatewayProvider: 'MONNIFY', entitlement: { maxBranches: 1, maxStaff: 3, ownerIncluded: false, features: { customers: true, reports: true, grossProfit: true, dataExport: true } }, ...data } });
+  // A business has one invoice awaiting payment at a time; earlier ones are marked replaced but can still have been paid.
+  const waiting = await charge({}), unpaid = await charge({ status: 'SUPERSEDED' }), expired = await charge({ status: 'SUPERSEDED' });
+  const paid = await charge({ status: 'SUCCEEDED', confirmedAt: new Date(Date.now() - 86400000), periodStart: new Date(Date.now() - 86400000), periodEnd: new Date(Date.now() - 3600000) });
+
+  // ---- Payments
+  await get('/admin/payments', null, 401);
+  await get('/admin/payments', owner.token, 403);
+  const mine = await get('/admin/payments?search=' + encodeURIComponent('ops shop ' + suffix), support.token);
+  assert.deepEqual([mine.total, mine.canRecheck, mine.payments.length], [4, false, 4]);
+  assert.deepEqual(Object.keys(mine.payments[0]).sort(), ['amountKobo', 'business', 'confirmedAt', 'createdAt', 'grantedByAdmin', 'id', 'periodEnd', 'planName', 'recheckable', 'reference', 'status']);
+  const pending = await get('/admin/payments?status=PENDING&search=' + encodeURIComponent('OPS SHOP ' + suffix), finance.token);
+  assert.deepEqual([pending.total, pending.canRecheck, pending.payments.every(item => item.status === 'PENDING' && item.recheckable)], [1, true, true]);
+  const replaced = await get('/admin/payments?status=SUPERSEDED&search=' + encodeURIComponent('ops shop ' + suffix), finance.token);
+  assert.deepEqual([replaced.total, replaced.payments.every(item => item.recheckable)], [2, true]);
+  assert.equal((await get('/admin/payments?search=' + waiting.reference.toLowerCase(), support.token)).payments[0].id, waiting.id);
+  assert.equal((await get('/admin/payments?status=SUCCEEDED&search=' + encodeURIComponent('ops shop ' + suffix), support.token)).payments[0].recheckable, false);
+
+  const recheck = (person, id, status = 200) => expectStatus('/admin/payments/' + id + '/recheck', { method: 'POST', token: person.token, body: {} }, status);
+  await recheck(support, waiting.id, 403);
+  await recheck(owner, waiting.id, 403);
+  await recheck(finance, randomUUID(), 404);
+  assert.match(String((await recheck(finance, paid.id, 409)).message), /already settled/);
+
+  // Monnify is faked for the re-check; every other request goes out as normal.
+  const realFetch = global.fetch;
+  const monnifyVars = ['MONNIFY_ENVIRONMENT', 'MONNIFY_API_KEY', 'MONNIFY_SECRET_KEY', 'MONNIFY_CONTRACT_CODE'];
+  const keptEnv = Object.fromEntries(monnifyVars.map(key => [key, process.env[key]]));
+  Object.assign(process.env, { MONNIFY_ENVIRONMENT: 'sandbox', MONNIFY_API_KEY: 'MK_TEST_fixture', MONNIFY_SECRET_KEY: 'fixture-secret', MONNIFY_CONTRACT_CODE: 'fixture-contract' });
+  const run = Date.now();   // keeps Monnify's transaction references unique between runs
+  let monnify = () => { throw new Error('unexpected Monnify call'); };
+  global.fetch = async (url, options) => {
+    if (!String(url).startsWith('https://sandbox.monnify.com')) return realFetch(url, options);
+    const body = String(url).endsWith('/auth/login') ? { accessToken: 'token' } : monnify(decodeURIComponent(String(url).split('paymentReference=')[1] ?? ''));
+    return body ? { ok: true, json: async () => ({ requestSuccessful: true, responseBody: body }) } : { ok: false, status: 503, json: async () => ({ requestSuccessful: false }) };
+  };
+  try {
+    // Monnify says not paid yet: nothing changes and nothing is logged.
+    monnify = reference => ({ paymentReference: reference, transactionReference: 'MNFY|' + run + '|22', currencyCode: 'NGN', paymentStatus: 'PENDING', amountPaid: 0 });
+    const still = await recheck(finance, unpaid.id);
+    assert.deepEqual([still.status, still.changed, /has not received this payment/.test(still.message)], ['SUPERSEDED', false, true]);
+    assert.equal(await prisma.adminAuditLog.count({ where: { action: 'payments.recheck', targetId: unpaid.id } }), 0);
+    assert.equal((await prisma.subscriptionCharge.findUnique({ where: { id: unpaid.id } })).status, 'SUPERSEDED', 'the invoice itself is unchanged');
+
+    // Monnify says a different amount was paid: refused, nothing changes.
+    monnify = reference => ({ paymentReference: reference, transactionReference: 'MNFY|' + run + '|23', currencyCode: 'NGN', paymentStatus: 'PAID', amountPaid: 1500 });
+    assert.match(String((await recheck(finance, unpaid.id, 409)).message), /amount does not match/);
+    assert.equal((await prisma.subscriptionCharge.findUnique({ where: { id: unpaid.id } })).status, 'SUPERSEDED');
+
+    // Monnify unreachable: said plainly, nothing changes.
+    monnify = () => null;
+    assert.equal((await recheck(finance, unpaid.id, 502)).message.includes('Monnify'), true);
+
+    // Monnify says it expired with nothing paid: marked failed and logged.
+    monnify = reference => ({ paymentReference: reference, transactionReference: 'MNFY|' + run + '|24', currencyCode: 'NGN', paymentStatus: 'EXPIRED', amountPaid: 0 });
+    const dead = await recheck(finance, expired.id);
+    assert.deepEqual([dead.status, dead.changed], ['FAILED', true]);
+
+    // Monnify says paid in full: the plan starts for the business, once.
+    monnify = reference => ({ paymentReference: reference, transactionReference: 'MNFY|' + run + '|25', currencyCode: 'NGN', paymentStatus: 'PAID', amountPaid: 2000 });
+    assert.equal((await get('/billing/status?businessId=' + shop.id, owner.token)).entitlement.tier, 'free');
+    const fixed = await recheck(finance, waiting.id);
+    assert.deepEqual([fixed.status, fixed.changed], ['SUCCEEDED', true]);
+    assert.match(fixed.message, /^Monnify confirms this payment\. Starter · Monthly is active for Ops Shop .* until \d{1,2} \w{3} \d{4}\.$/);
+    const billing = await get('/billing/status?businessId=' + shop.id, owner.token);
+    assert.deepEqual([billing.entitlement.tier, billing.subscription.status], ['starter', 'ACTIVE']);
+    assert.match(String((await recheck(finance, waiting.id, 409)).message), /already settled/);
+    // The same Monnify transaction offered for another invoice is refused, not applied twice.
+    assert.match(String((await recheck(finance, unpaid.id, 409)).message), /already recorded against another invoice/);
+    assert.equal((await prisma.subscriptionCharge.findUnique({ where: { id: unpaid.id } })).status, 'SUPERSEDED');
+    const entries = await prisma.adminAuditLog.findMany({ where: { action: 'payments.recheck', targetId: { in: [waiting.id, expired.id] } } });
+    assert.deepEqual(entries.map(entry => entry.after.status).sort(), ['FAILED', 'SUCCEEDED']);
+    assert.ok(entries.every(entry => entry.adminEmail === finance.email));
+  } finally {
+    global.fetch = realFetch;
+    for (const key of monnifyVars) { if (keptEnv[key] === undefined) delete process.env[key]; else process.env[key] = keptEnv[key]; }
+  }
+
+  // ---- Accounts and suspension
+  const target = await make('ops-target', { emailVerificationRequired: true, emailVerifiedAt: new Date() });
+  // Sign-in is called on the service itself: over HTTP it is limited per address and earlier tests have used the allowance.
+  const { AuthService } = require('../src/auth/auth.service');
+  const auth = app.get(AuthService);
+  const login = (pass = password) => auth.login({ email: target.email, password: pass }).then(value => ({ ok: true, value }), error => ({ ok: false, status: error.getStatus(), body: error.getResponse() }));
+  const session = (await login()).value;
+  await post('/businesses/onboarding', session.accessToken, { businessName: 'Target Shop ' + suffix, branches: [{ name: 'Main' }] });
+  await get('/admin/users', owner.token, 403);
+  const found = await get('/admin/users?search=' + encodeURIComponent('OPS-TARGET-' + suffix), support.token);
+  assert.deepEqual([found.total, found.canSuspend, found.users[0].id, found.users[0].suspendedAt, found.users[0].emailVerified, found.users[0].businesses.map(item => item.role)],
+    [1, false, target.id, null, true, ['Owner']]);
+  assert.deepEqual(Object.keys(found.users[0]).sort(), ['businesses', 'createdAt', 'email', 'emailVerified', 'fullName', 'id', 'isAdmin', 'isYou', 'suspendedAt', 'suspendedReason']);
+  assert.equal((await get('/admin/users?search=' + encodeURIComponent('ops-target-' + suffix), boss.token)).canSuspend, true);
+  const act = (person, id, what, reason, status = 200) => expectStatus('/admin/users/' + id + '/' + what, { method: 'POST', token: person.token, body: { reason } }, status);
+  await act(finance, target.id, 'suspend', 'Finance cannot suspend', 403);
+  await act(support, target.id, 'suspend', 'Support cannot suspend', 403);
+  await act(boss, target.id, 'suspend', 'no', 400);
+  await act(boss, boss.id, 'suspend', 'Suspending myself', 409);
+  assert.match(String((await act(boss, finance.id, 'suspend', 'Suspending an admin', 409)).message), /Remove their admin access first/);
+  await act(boss, randomUUID(), 'suspend', 'No such account', 404);
+  await act(boss, target.id, 'unsuspend', 'Not suspended', 409);
+  await get('/auth/me', session.accessToken);
+
+  const done = await act(boss, target.id, 'suspend', 'Chargeback fraud reported');
+  assert.equal(done.summary, 'Suspended ' + target.email);
+  // Signed out everywhere at once: the access token, the refresh token and a fresh sign-in all fail.
+  await get('/auth/me', session.accessToken, 401);
+  await get('/auth/me', target.token, 401);
+  assert.equal(await auth.refresh({ refreshToken: session.refreshToken }).then(() => 'refreshed', error => error.getStatus()), 401);
+  const refused = await login();
+  assert.deepEqual([refused.ok, refused.status, refused.body.code, refused.body.message], [false, 403, 'ACCOUNT_SUSPENDED', 'This account has been suspended. Contact KASSA support.']);
+  // A wrong password still gets the ordinary answer, so a stranger learns nothing.
+  const wrong = await login('Wrong-password-123!');
+  assert.deepEqual([wrong.status, wrong.body.message], [401, 'Invalid email or password']);
+  await act(boss, target.id, 'suspend', 'Twice', 409);
+  const listed = await get('/admin/users?suspended=1&search=' + encodeURIComponent('ops-target-' + suffix), support.token);
+  assert.deepEqual([listed.total, listed.users[0].suspendedReason, !!listed.users[0].suspendedAt], [1, 'Chargeback fraud reported', true]);
+  // Their business is untouched.
+  assert.equal(await prisma.business.count({ where: { name: 'Target Shop ' + suffix } }), 1);
+
+  await act(boss, target.id, 'unsuspend', 'Cleared after review');
+  const back = (await login()).value;
+  await get('/auth/me', back.accessToken);
+  await get('/auth/me', session.accessToken, 401);   // the old session stays dead
+  const log = await prisma.adminAuditLog.findMany({ where: { targetId: target.id, action: { startsWith: 'users.' } }, orderBy: { createdAt: 'asc' } });
+  assert.deepEqual(log.map(entry => [entry.action, entry.reason, entry.adminEmail]), [['users.suspend', 'Chargeback fraud reported', boss.email], ['users.unsuspend', 'Cleared after review', boss.email]]);
+
+  // ---- Dashboard figures
+  await get('/admin/stats', owner.token, 403);
+  const forSupport = await get('/admin/stats', support.token), forFinance = await get('/admin/stats', finance.token);
+  assert.equal(forSupport.income, null, 'income is for Finance and Super admin only');
+  assert.equal(forFinance.income.length, 6);
+  assert.ok(forFinance.income.every(item => /^\d{4}-\d{2}$/.test(item.month) && Number.isInteger(item.kobo)) && forFinance.income.at(-1).kobo >= 200000);
+  assert.deepEqual(Object.keys(forSupport).sort(), ['days', 'income', 'payments', 'plans', 'signups', 'totals']);
+  assert.deepEqual(Object.keys(forSupport.totals).sort(), ['accounts', 'businesses', 'payingBusinesses', 'paymentsAwaiting', 'suspendedAccounts']);
+  assert.equal(forSupport.days.length, 30);
+  for (const series of [forSupport.signups.accounts, forSupport.signups.businesses, forSupport.payments.paid, forSupport.payments.awaiting, forSupport.payments.notCompleted]) assert.equal(series.length, 30);
+  assert.ok(forSupport.signups.accounts.at(-1) >= 5 && forSupport.signups.businesses.at(-1) >= 2 && forSupport.payments.paid.at(-1) >= 1 && forSupport.payments.notCompleted.at(-1) >= 1);
+  assert.deepEqual(forSupport.plans.slice(0, 5).map(plan => plan.code), ['free', 'starter', 'growth', 'business', 'enterprise']);
+  assert.equal(forSupport.plans.reduce((sum, plan) => sum + plan.businesses, 0), forSupport.totals.businesses, 'every business is counted on exactly one plan');
+  assert.ok(forSupport.plans.find(plan => plan.code === 'starter').businesses >= 1);
+  assert.ok(!/sale|revenue|customer|product|stock/i.test(JSON.stringify(forFinance).replace(/notCompleted|paymentsAwaiting/g, '')), 'no business sales, stock or customers in the figures');
+
+  await prisma.user.updateMany({ where: { id: { in: [boss.id, finance.id, support.id] } }, data: { adminRole: null, isPlatformAdmin: false } });
 });
