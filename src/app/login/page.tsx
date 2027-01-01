@@ -11,6 +11,7 @@ import { isInviteReturnPath } from "@/lib/invite-token";
 import { kassaPost } from "@/lib/kassa-client";
 import { firstPermittedPath, type BusinessAccess } from "@/lib/kassa-permissions";
 import { setOfflineActiveUser } from "@/lib/offline-sales";
+import { SUPPORT_EMAIL, SUPPORT_EMAIL_LINK, SUPPORT_PHONE, SUPPORT_PHONE_LINK } from "@/lib/support-contact";
 
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
@@ -180,7 +181,7 @@ export default function LoginPage() {
             <p className={`${styles.signIn} ${loginStyles.signup}`}>New to KASSA? <Link href="/sign-up">Create an account</Link></p>
           </form>
         </div>
-        <footer className={styles.footer}>Built for Nigerian businesses.</footer>
+        <footer className={styles.footer}>Built for Nigerian businesses.<br />Support: <a href={SUPPORT_PHONE_LINK} style={{ color: "inherit", textDecoration: "underline" }}>{SUPPORT_PHONE}</a> · <a href={SUPPORT_EMAIL_LINK} style={{ color: "inherit", textDecoration: "underline" }}>{SUPPORT_EMAIL}</a></footer>
       </div>
 
       <aside className={styles.photoSide} aria-label="KASSA for retailers">

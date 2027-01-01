@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import styles from "./recovery.module.css";
+import { SUPPORT_EMAIL, SUPPORT_EMAIL_LINK, SUPPORT_PHONE, SUPPORT_PHONE_LINK } from "@/lib/support-contact";
 
 export default function RecoveryLayout({ children }: { children: ReactNode }) {
   return (
@@ -17,7 +18,7 @@ export default function RecoveryLayout({ children }: { children: ReactNode }) {
       <div className={styles.center}>
         <section className={styles.card}>{children}</section>
       </div>
-      <footer className={styles.footer}>Built for Nigerian businesses.</footer>
+      <footer className={styles.footer}>Built for Nigerian businesses.<br />Support: <a href={SUPPORT_PHONE_LINK} style={{ color: "inherit", textDecoration: "underline" }}>{SUPPORT_PHONE}</a> · <a href={SUPPORT_EMAIL_LINK} style={{ color: "inherit", textDecoration: "underline" }}>{SUPPORT_EMAIL}</a></footer>
     </main>
   );
 }
