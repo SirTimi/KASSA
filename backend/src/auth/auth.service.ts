@@ -204,6 +204,10 @@ export class AuthService {
     if (!user || !passwordOk) {
       throw new UnauthorizedException('Invalid email or password');
     }
+    // Said only to someone who has the right password, so it reveals nothing to a stranger.
+    if (user.suspendedAt) {
+      throw new ForbiddenException({ message: 'This account has been suspended. Contact KASSA support.', code: 'ACCOUNT_SUSPENDED' });
+    }
     return this.resultFor({
       id: user.id,
       email: user.email,

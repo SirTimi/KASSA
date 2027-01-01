@@ -79,6 +79,35 @@ export const changeAdminRole = (id: string, payload: { role: AdminRole; reason: 
 export const resetAdminTwoStep = (id: string, payload: { reason: string }) => kassaSend<TeamChange>("POST", "/api/admin/admins/" + encodeURIComponent(id) + "/reset-two-step", payload);
 export const removeAdmin = (id: string, payload: { reason: string }) => kassaSend<TeamChange>("POST", "/api/admin/admins/" + encodeURIComponent(id) + "/remove", payload);
 
+// Dashboard figures: about KASSA itself, never a business's sales.
+export type AdminStats = {
+  totals: { accounts: number; businesses: number; payingBusinesses: number; paymentsAwaiting: number; suspendedAccounts: number };
+  days: string[]; signups: { accounts: number[]; businesses: number[] };
+  payments: { paid: number[]; awaiting: number[]; notCompleted: number[] };
+  plans: { code: string; name: string; businesses: number }[];
+  income: { month: string; kobo: number }[] | null;
+};
+export const adminStats = () => adminGet<AdminStats>("stats");
+
+export type AdminPayment = {
+  id: string; reference: string; business: { id: string; name: string }; planName: string; amountKobo: number; status: string;
+  grantedByAdmin: boolean; recheckable: boolean; createdAt: string; confirmedAt: string | null; periodEnd: string | null;
+};
+export type AdminPaymentList = { total: number; page: number; pageSize: number; awaiting: number; canRecheck: boolean; payments: AdminPayment[] };
+export const adminPayments = (query: { status: string; search: string; page: number }) =>
+  adminGet<AdminPaymentList>("payments?" + new URLSearchParams({ ...(query.status ? { status: query.status } : {}), ...(query.search.trim() ? { search: query.search.trim() } : {}), page: String(query.page) }).toString());
+export const recheckAdminPayment = (id: string) => kassaSend<{ status: string; changed: boolean; message: string }>("POST", "/api/admin/payments/" + encodeURIComponent(id) + "/recheck", {});
+
+export type AdminUser = {
+  id: string; email: string; fullName: string; createdAt: string; emailVerified: boolean; isAdmin: boolean; isYou: boolean;
+  suspendedAt: string | null; suspendedReason: string | null; businesses: { id: string; name: string; role: string }[];
+};
+export type AdminUserList = { total: number; page: number; pageSize: number; canSuspend: boolean; users: AdminUser[] };
+export const adminUsers = (query: { search: string; suspended: boolean; page: number }) =>
+  adminGet<AdminUserList>("users?" + new URLSearchParams({ ...(query.search.trim() ? { search: query.search.trim() } : {}), ...(query.suspended ? { suspended: "1" } : {}), page: String(query.page) }).toString());
+export const setUserSuspended = (id: string, suspend: boolean, reason: string) =>
+  kassaSend<{ summary: string }>("POST", "/api/admin/users/" + encodeURIComponent(id) + (suspend ? "/suspend" : "/unsuspend"), { reason });
+
 // Two-step sign-in
 export const beginTwoStepSetup = () => kassaSend<{ secret: string; otpauthUrl: string }>("POST", "/api/admin/two-step/setup", {});
 export const confirmTwoStepSetup = (code: string) => kassaSend<{ expiresAt: string; recoveryCodes: string[] }>("POST", "/api/admin/two-step/confirm", { code });

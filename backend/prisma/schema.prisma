@@ -73,6 +73,9 @@ model User {
   // Admin panel role: SUPPORT, FINANCE or SUPER. Null for everyone else.
   adminRole       String?              @db.VarChar(12)
   adminActions    AdminAuditLog[]
+  // Set from the admin panel: the person is signed out everywhere and cannot sign in.
+  suspendedAt     DateTime?
+  suspendedReason String?              @db.VarChar(500)
   // Two-step sign-in for the admin panel. Secrets are stored encrypted.
   adminTotpSecret        String?   @db.VarChar(200)
   adminTotpPendingSecret String?   @db.VarChar(200)
