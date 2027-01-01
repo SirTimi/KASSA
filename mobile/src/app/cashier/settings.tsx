@@ -11,7 +11,7 @@ import { canAccess } from '@/components/kassa-demo/access';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { getOfflineSaleQueueStatus } from '@/components/kassa-demo/offline-cash';
 import { InlineNotice, ScreenHeading, SmallAction, StatusChip } from '@/components/kassa-demo/business-ui';
-import { trustedCheckout, verificationMessage } from '@/components/kassa-demo/billing-rules';
+import { plansSoldInApp, trustedCheckout, verificationMessage } from '@/components/kassa-demo/billing-rules';
 
 type Section = 'Business profile' | 'Subscription & Billing' | 'Business receiving accounts' |
   'Notifications' | 'Data Export' | 'Delete Account';
@@ -24,10 +24,11 @@ type BusinessSettings = {
   branchId: string | null; branchName: string; branchAddress: string; branchPhone: string;
   lowStockEmails?: boolean;
 };
-// Plans are sold in the Android app only. On iPhone the app shows the current
-// plan and nothing else: Apple does not allow digital subscriptions to be sold
-// in an app outside its own in-app purchase, nor wording that points elsewhere.
-const sellsPlans = Platform.OS === 'android';
+// Plans are sold only in an Android build that is not going to Google Play.
+// On iPhone and in the Play Store build the app shows the current plan and
+// nothing else: neither store allows a digital subscription to be sold in an
+// app outside its own billing, nor wording that points elsewhere.
+const sellsPlans = plansSoldInApp(Platform.OS, process.env.EXPO_PUBLIC_KASSA_SELLS_PLANS);
 
 type Bank = { id: string; bankName: string; accountNumber: string; accountName: string; isDefault: boolean };
 type BillingCycle = 'monthly' | 'quarterly' | 'annual';
