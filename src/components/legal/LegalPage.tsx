@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import styles from "./legal.module.css";
+import { SUPPORT_EMAIL, SUPPORT_EMAIL_LINK, SUPPORT_PHONE, SUPPORT_PHONE_LINK } from "@/lib/support-contact";
 
 export function LegalPage({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   return <div className={styles.page}>
@@ -21,7 +22,7 @@ export function LegalPage({ title, description, children }: { title: string; des
       </nav>
       <article className={styles.article}>{children}</article>
     </main>
-    <footer className={styles.footer}>KASSA · E15 Technologies Limited <Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><Link href="/delete-account">Delete account</Link></footer>
+    <footer className={styles.footer}>KASSA · E15 Technologies Limited <Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><Link href="/delete-account">Delete account</Link><a href={SUPPORT_PHONE_LINK}>{SUPPORT_PHONE}</a><a href={SUPPORT_EMAIL_LINK}>{SUPPORT_EMAIL}</a></footer>
   </div>;
 }
 

@@ -206,7 +206,7 @@ export class AuthService {
     }
     // Said only to someone who has the right password, so it reveals nothing to a stranger.
     if (user.suspendedAt) {
-      throw new ForbiddenException({ message: 'This account has been suspended. Contact KASSA support.', code: 'ACCOUNT_SUSPENDED' });
+      throw new ForbiddenException({ message: 'This account has been suspended. Contact KASSA support: chat@kassa.com.ng or +234 906 021 1353.', code: 'ACCOUNT_SUSPENDED' });
     }
     return this.resultFor({
       id: user.id,

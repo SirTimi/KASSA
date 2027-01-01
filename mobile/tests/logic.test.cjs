@@ -241,3 +241,11 @@ test('plans are sold only in an Android build that is not going to Google Play',
     assert.ok(source.includes('plansSoldInApp(Platform.OS, process.env.EXPO_PUBLIC_KASSA_SELLS_PLANS)'), file);
   }
 });
+
+test('every build of the app carries the support phone and email', () => {
+  const eas = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'eas.json'), 'utf8'));
+  for (const [name, profile] of Object.entries(eas.build)) {
+    assert.equal(profile.env.EXPO_PUBLIC_KASSA_SUPPORT_PHONE, '+234 906 021 1353', name);
+    assert.equal(profile.env.EXPO_PUBLIC_KASSA_SUPPORT_EMAIL, 'chat@kassa.com.ng', name);
+  }
+});

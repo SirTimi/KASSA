@@ -2127,7 +2127,7 @@ test('admin panel: payments list and re-check, accounts list and suspension, and
   await get('/auth/me', target.token, 401);
   assert.equal(await auth.refresh({ refreshToken: session.refreshToken }).then(() => 'refreshed', error => error.getStatus()), 401);
   const refused = await login();
-  assert.deepEqual([refused.ok, refused.status, refused.body.code, refused.body.message], [false, 403, 'ACCOUNT_SUSPENDED', 'This account has been suspended. Contact KASSA support.']);
+  assert.deepEqual([refused.ok, refused.status, refused.body.code, refused.body.message], [false, 403, 'ACCOUNT_SUSPENDED', 'This account has been suspended. Contact KASSA support: chat@kassa.com.ng or +234 906 021 1353.']);
   // A wrong password still gets the ordinary answer, so a stranger learns nothing.
   const wrong = await login('Wrong-password-123!');
   assert.deepEqual([wrong.status, wrong.body.message], [401, 'Invalid email or password']);

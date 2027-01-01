@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Menu } from "lucide-react";
 import KassaSidebar from "@/components/KassaSidebar";
 import { kassaSend } from "@/lib/kassa-client";
+import { SUPPORT_EMAIL, SUPPORT_EMAIL_LINK, SUPPORT_PHONE, SUPPORT_PHONE_LINK } from "@/lib/support-contact";
 
 type SupportMessage = { id: string; body: string; createdAt: string; fromSupport: boolean; senderName: string };
 type SupportThread = { id: string | null; status: string; messages: SupportMessage[] };
@@ -63,6 +64,7 @@ export default function HelpPage() {
           <div>
             <h1 className="text-xl font-bold text-[#182033]">Help &amp; support</h1>
             <p className="text-xs text-gray-500">Messages go to the Kassa support team. Never share your password or a customer&apos;s card details.</p>
+            <p className="mt-1 text-xs text-gray-600">You can also call <a className="font-semibold text-emerald-800 underline" href={SUPPORT_PHONE_LINK}>{SUPPORT_PHONE}</a> or email <a className="font-semibold text-emerald-800 underline" href={SUPPORT_EMAIL_LINK}>{SUPPORT_EMAIL}</a>.</p>
           </div>
         </header>
         <div className="flex w-full max-w-3xl flex-1 flex-col gap-4 p-4 sm:p-6 lg:p-8">

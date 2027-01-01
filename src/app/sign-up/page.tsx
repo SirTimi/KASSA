@@ -10,6 +10,7 @@ import { KassaRequestError, kassaPost } from "@/lib/kassa-client";
 import { useBrowserSearch } from "@/lib/browser-state";
 import { cleanReferral, rememberReferral } from "@/lib/referral";
 import styles from "./signup.module.css";
+import { SUPPORT_EMAIL, SUPPORT_EMAIL_LINK, SUPPORT_PHONE, SUPPORT_PHONE_LINK } from "@/lib/support-contact";
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
   label: string;
@@ -215,7 +216,7 @@ export default function SignUpPage() {
             <p className={styles.signIn}>Already have an account? <Link href="/login">Log in</Link></p>
           </form>
         </div>
-        <footer className={styles.footer}>Built for Nigerian businesses.</footer>
+        <footer className={styles.footer}>Built for Nigerian businesses.<br />Support: <a href={SUPPORT_PHONE_LINK} style={{ color: "inherit", textDecoration: "underline" }}>{SUPPORT_PHONE}</a> · <a href={SUPPORT_EMAIL_LINK} style={{ color: "inherit", textDecoration: "underline" }}>{SUPPORT_EMAIL}</a></footer>
       </div>
 
       <aside className={styles.photoSide} aria-label="KASSA for retailers">
