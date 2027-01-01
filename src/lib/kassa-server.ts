@@ -62,13 +62,14 @@ export type ApiResult = { status: number; body: unknown };
 
 export async function forwardToBackend(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; token?: string; timeoutMs?: number; clientIp?: string | null } = {},
+  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; token?: string; timeoutMs?: number; clientIp?: string | null; adminSession?: string | null } = {},
 ): Promise<ApiResult> {
   const response = await fetch(`${BACKEND_URL}/api/v1${path}`, {
     method: options.method ?? "GET",
     headers: {
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      ...(options.adminSession ? { "x-kassa-admin-session": options.adminSession } : {}),
       ...(await clientIpHeaders(options.clientIp)),
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
@@ -80,6 +81,21 @@ export async function forwardToBackend(
     message: "The backend returned an unexpected response.",
   }));
   return { status: response.status, body };
+}
+
+// Admin panel: proof that a two-step code was entered in this browser. The
+// cookie is unreadable to page scripts, sent only on same-site requests, and
+// only ever forwarded to the API as a header by the admin and support routes.
+export const ADMIN_SESSION_COOKIE = "kassa_admin";
+export const ADMIN_SESSION_SECONDS = 12 * 3600;
+export function adminSessionFrom(request: NextRequest): string | null {
+  const value = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+  return value && /^[A-Za-z0-9_-]{40,64}$/.test(value) ? value : null;
+}
+export function setAdminSession(response: NextResponse, token: string | null) {
+  response.cookies.set(ADMIN_SESSION_COOKIE, token ?? "", {
+    httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/", maxAge: token ? ADMIN_SESSION_SECONDS : 0,
+  });
 }
 
 export function upstreamError(): NextResponse {

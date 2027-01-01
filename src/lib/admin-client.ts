@@ -2,7 +2,7 @@
 import { kassaSend } from "@/lib/kassa-client";
 
 export type AdminRole = "SUPPORT" | "FINANCE" | "SUPER";
-export type AdminMe = { email: string; fullName: string; role: AdminRole; canChangePlans: boolean; canManageAdmins: boolean };
+export type AdminMe = { email: string; fullName: string; role: AdminRole; canChangePlans: boolean; canManageAdmins: boolean; twoStep: { enrolled: boolean; verified: boolean } };
 export type PlanFeature = "customers" | "reports" | "grossProfit" | "dataExport";
 export const PLAN_FEATURES: { key: PlanFeature; label: string }[] = [
   { key: "customers", label: "Customers" }, { key: "reports", label: "Reports" },
@@ -30,6 +30,9 @@ async function adminGet<T>(path: string): Promise<T> {
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const message = body && typeof body === "object" && "message" in body ? (body as { message: unknown }).message : null;
+    // The 12-hour panel session ran out while a page was open: reload, and the layout asks for a code.
+    const code = body && typeof body === "object" && "code" in body ? (body as { code: unknown }).code : null;
+    if (path !== "me" && (code === "ADMIN_TWO_STEP_REQUIRED" || code === "ADMIN_TWO_STEP_SETUP") && typeof window !== "undefined") window.location.reload();
     throw new AdminAccessError(typeof message === "string" ? message : "The admin panel could not be loaded.", response.status);
   }
   return body as T;
@@ -68,12 +71,19 @@ export const ADMIN_ROLE_POWERS: Record<AdminRole, string> = {
   FINANCE: "Also changes plans and pricing, and grants plans.",
   SUPER: "Also adds, changes and removes administrators.",
 };
-export type AdminMember = { id: string; email: string; fullName: string; role: AdminRole; isYou: boolean };
+export type AdminMember = { id: string; email: string; fullName: string; role: AdminRole; isYou: boolean; twoStep: boolean };
 type TeamChange = { summary: string };
 export const adminTeam = () => adminGet<AdminMember[]>("admins");
 export const addAdmin = (payload: { email: string; role: AdminRole; reason: string }) => kassaSend<TeamChange>("POST", "/api/admin/admins", payload);
 export const changeAdminRole = (id: string, payload: { role: AdminRole; reason: string }) => kassaSend<TeamChange>("PATCH", "/api/admin/admins/" + encodeURIComponent(id), payload);
+export const resetAdminTwoStep = (id: string, payload: { reason: string }) => kassaSend<TeamChange>("POST", "/api/admin/admins/" + encodeURIComponent(id) + "/reset-two-step", payload);
 export const removeAdmin = (id: string, payload: { reason: string }) => kassaSend<TeamChange>("POST", "/api/admin/admins/" + encodeURIComponent(id) + "/remove", payload);
+
+// Two-step sign-in
+export const beginTwoStepSetup = () => kassaSend<{ secret: string; otpauthUrl: string }>("POST", "/api/admin/two-step/setup", {});
+export const confirmTwoStepSetup = (code: string) => kassaSend<{ expiresAt: string; recoveryCodes: string[] }>("POST", "/api/admin/two-step/confirm", { code });
+export const verifyTwoStep = (code: string) => kassaSend<{ expiresAt: string; recoveryCodesLeft: number | null }>("POST", "/api/admin/two-step/verify", { code });
+export const lockAdminPanel = () => kassaSend<{ locked: boolean }>("POST", "/api/admin/two-step/lock", {});
 
 export const naira = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 });
 /** The price a business pays for a plan and period under the given settings. Mirrors the server's sum. */
