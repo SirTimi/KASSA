@@ -30,3 +30,17 @@ export function verificationMessage(status: string): string {
   if (status === 'FAILED' || status === 'EXPIRED') return 'That payment did not go through. No money was taken for it. Choose a plan to try again.';
   return 'Payment status: ' + status.toLowerCase().replace(/_/g, ' ') + '. No subscription was activated.';
 }
+
+/**
+ * Whether this build of the app may sell plans (Monnify checkout).
+ *
+ * Never on iPhone: Apple does not allow a digital subscription to be sold in an
+ * app outside its own in-app purchase. On Android it depends on where the build
+ * is going: Google Play has the same rule for apps it distributes, so the Play
+ * Store build sets EXPO_PUBLIC_KASSA_SELLS_PLANS=0 (see eas.json, "production"),
+ * while an APK shared directly may sell. A build that does not sell shows the
+ * current plan and nothing that points to another way to pay.
+ */
+export function plansSoldInApp(os: string, setting: string | undefined): boolean {
+  return os === 'android' && setting !== '0';
+}

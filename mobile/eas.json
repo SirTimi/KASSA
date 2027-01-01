@@ -46,7 +46,8 @@
       },
       "env": {
         "EXPO_PUBLIC_KASSA_API_URL": "https://kassa-api-qjl2e6bdaa-ew.a.run.app/api/v1",
-        "EXPO_PUBLIC_KASSA_WEB_URL": "https://kassa.com.ng"
+        "EXPO_PUBLIC_KASSA_WEB_URL": "https://kassa.com.ng",
+        "EXPO_PUBLIC_KASSA_SELLS_PLANS": "0"
       }
     }
   }

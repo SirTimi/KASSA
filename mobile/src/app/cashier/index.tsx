@@ -7,11 +7,11 @@ import { KScreen } from '@/components/kassa-demo/ui';
 import { useKassaDemo } from '@/components/kassa-demo/store';
 import { useKassaSession } from '@/components/kassa-demo/api';
 import { canAccess } from '@/components/kassa-demo/access';
-import { profitNeedsPlan } from '@/components/kassa-demo/billing-rules';
+import { plansSoldInApp, profitNeedsPlan } from '@/components/kassa-demo/billing-rules';
 import { expiryLabel, stockAlertSummary, stockAlertsPath, type StockAlerts } from '@/components/kassa-demo/stock-alerts';
 
 // Plans are sold in the Android app only; the iPhone app shows the current plan and no way to buy.
-const sellsPlans = Platform.OS === 'android';
+const sellsPlans = plansSoldInApp(Platform.OS, process.env.EXPO_PUBLIC_KASSA_SELLS_PLANS);
 
 type CashierDashboard = {
   scope: { businessId: string; branchId: string; timezone: string };

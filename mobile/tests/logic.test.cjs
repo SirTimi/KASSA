@@ -220,3 +220,24 @@ test('subscription payment pages: only the real provider for the current environ
   assert.match(verificationMessage('FAILED'), /did not go through/);
   assert.match(verificationMessage('PARTIALLY_PAID'), /partially paid/);
 });
+
+test('plans are sold only in an Android build that is not going to Google Play', () => {
+  const { plansSoldInApp } = load(base + 'billing-rules.ts');
+  assert.equal(plansSoldInApp('android', undefined), true, 'an APK shared directly sells plans');
+  assert.equal(plansSoldInApp('android', ''), true);
+  assert.equal(plansSoldInApp('android', '0'), false, 'the Play Store build does not');
+  for (const setting of [undefined, '', '0', '1']) {
+    assert.equal(plansSoldInApp('ios', setting), false, 'iPhone never sells plans');
+    assert.equal(plansSoldInApp('web', setting), false);
+  }
+  // The store profile is the one that turns it off; the profiles for direct sharing leave it on.
+  const eas = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'eas.json'), 'utf8'));
+  assert.equal(eas.build.production.env.EXPO_PUBLIC_KASSA_SELLS_PLANS, '0');
+  assert.equal(eas.build.production.android.buildType, 'app-bundle');
+  for (const profile of ['preview', 'development']) assert.equal(eas.build[profile].env.EXPO_PUBLIC_KASSA_SELLS_PLANS, undefined);
+  // Both screens take the decision from the same place, with the variable written out so Expo can inline it.
+  for (const file of ['settings.tsx', 'index.tsx']) {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'cashier', file), 'utf8');
+    assert.ok(source.includes('plansSoldInApp(Platform.OS, process.env.EXPO_PUBLIC_KASSA_SELLS_PLANS)'), file);
+  }
+});
